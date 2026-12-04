@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.1
-Stable tag: 2.12.0
+Stable tag: 2.12.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,19 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.12.1 [2026-11-28] =
+
+* [Improved] **Maileon** - Respects the existing-contact update setting, preserves zero/false custom-field values, safely handles API errors, and adds missing standard contact fields.
+
+= 2.12.0 [2026-11-26] =
+
+* [New] **Salesforce Marketing Cloud** - Add or update Data Extension rows, with fields loaded from the selected Data Extension.
+* [Security] Hardened the ACF action: only registered ACF fields on public posts can be updated from form submissions, and submitted values are sanitized.
+* [Security] FluentAffiliate and Ultimate Member actions only update an existing account when the logged-in user owns it.
+* [Improved] **CleverReach** - Fields are loaded from your CleverReach account; fixed token refresh, account deletion and list/field loading errors.
+* [Improved] **Rapidmail** - Choose between active subscription and double opt-in, all lists are loaded, dates and gender values are normalized, and existing recipients are updated safely.
+* [Improved] **WooCommerce** - Nested order metadata can be mapped.
 
 = 2.11.6 [2026-11-14] =
 

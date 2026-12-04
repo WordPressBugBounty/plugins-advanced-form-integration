@@ -269,7 +269,19 @@ function adfoin_gutenverseform_normalize_entries( $entry_data ) {
 
 		$type = isset( $data['type'] ) ? sanitize_key( $data['type'] ) : 'text';
 		$id   = sanitize_key( $data['id'] );
-		$value_raw = isset( $data['value'] ) ? $data['value'] : '';
+				$value_raw = '';
+
+		if ( isset( $data['value'] ) ) {
+			$value_raw = $data['value'];
+		} else {
+			// Gutenverse Form 3.x submits each value under "{id}-{index}-value" instead of "value".
+			foreach ( $data as $data_key => $data_value ) {
+				if ( is_string( $data_key ) && '-value' === substr( $data_key, -6 ) ) {
+					$value_raw = $data_value;
+					break;
+				}
+			}
+		}
 
 		switch ( $type ) {
 			case 'email':

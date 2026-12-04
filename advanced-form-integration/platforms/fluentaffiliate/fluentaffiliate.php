@@ -24,7 +24,7 @@ function adfoin_fluentaffiliate_action_fields() {
             <tr valign="top" v-if="action.task == 'create_affiliate'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Provide an existing WordPress user ID or email. If no user exists, a new user will be created using the supplied email/username. Optional fields may be left blank.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Provide a WordPress user ID or email. An existing user is only updated when it is the logged-in user who submitted the form. If no user exists, a new user will be created using the supplied email/username. Optional fields may be left blank.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'create_referral'">
@@ -47,6 +47,21 @@ function adfoin_fluentaffiliate_action_fields() {
 }
 
 add_action( 'adfoin_fluentaffiliate_job_queue', 'adfoin_fluentaffiliate_job_queue', 10, 1 );
+
+add_filter( 'adfoin_should_queue', 'adfoin_fluentaffiliate_should_queue', 10, 2 );
+
+/**
+ * Run Create Affiliate synchronously: the ownership check needs the user
+ * who submitted the form, and a queued job runs with no logged-in user.
+ * The action only writes to the local database, so there is nothing slow to
+ * defer.
+ */
+function adfoin_fluentaffiliate_should_queue( $should_queue, $record ) {
+    if ( isset( $record['action_provider'], $record['task'] ) && 'fluentaffiliate' === $record['action_provider'] && 'create_affiliate' === $record['task'] ) {
+        return false;
+    }
+    return $should_queue;
+}
 
 function adfoin_fluentaffiliate_job_queue( $data ) {
     adfoin_fluentaffiliate_send_data( $data['record'], $data['posted_data'] );
@@ -93,6 +108,33 @@ function adfoin_fluentaffiliate_create_affiliate( $record, $parsed ) {
         $existing_user = get_user_by( 'email', $email );
         if ( $existing_user ) {
             $user_id = $existing_user->ID;
+        }
+    }
+
+    // A matched account may only be updated by its own logged-in owner.
+    // The user ID and email come from a (possibly public) form submission,
+    // so without this anyone could rewrite another account's profile or
+    // attach an affiliate profile with their own payout email to it.
+    if ( $user_id ) {
+        $is_owner = get_current_user_id() === $user_id;
+
+        /**
+         * Filter whether a form submission may update an existing user's
+         * profile and affiliate record. Default: only the logged-in owner.
+         *
+         * @param bool  $allowed Whether the update is allowed.
+         * @param int   $user_id Matched user ID.
+         * @param array $record  Integration record.
+         * @param array $parsed  Parsed field values.
+         */
+        if ( ! apply_filters( 'adfoin_fluentaffiliate_allow_existing_user', $is_owner, $user_id, $record, $parsed ) ) {
+            adfoin_fluentaffiliate_log(
+                $record,
+                __( 'A user with this ID or email already exists. It was not updated because it is not the logged-in user who submitted the form.', 'advanced-form-integration' ),
+                array( 'user_id' => $user_id ),
+                false
+            );
+            return;
         }
     }
 

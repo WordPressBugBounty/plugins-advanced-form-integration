@@ -1170,43 +1170,45 @@ function adfoin_woocommerce_order_status_changed( $order_id, $status_from, $stat
 
 function adfoin_woocommerce_get_meta_tags( $saved_records, $type ) {
     $item_metas = array();
+    $prefix     = 'item' === $type ? 'itemmeta_' : ( 'user' === $type ? 'usermeta_' : '' );
 
-    if( is_array( $saved_records ) ) {
-        foreach( $saved_records as $record ) {
-            if( isset( $record['data'] ) ) {
-                $data = json_decode( $record['data'], true );
+    if ( ! $prefix || ! is_array( $saved_records ) ) {
+        return $item_metas;
+    }
 
-                if( isset( $data['field_data'] ) && is_array( $data['field_data'] ) ) {
-                    foreach( $data['field_data'] as $field ) {
-                        if( $type == 'item' && false !== strpos( $field, 'itemmeta_' ) ) {
-                            preg_match_all( '/itemmeta_.+?\}\}/', $field, $matches );
+    foreach ( $saved_records as $record ) {
+        if ( empty( $record['data'] ) || ! is_string( $record['data'] ) ) {
+            continue;
+        }
 
-                            if( isset( $matches[0] ) ) {
-                                foreach( $matches[0] as $match ) {
-                                    $tag = str_replace( '}}', '', $match );
+        $data = json_decode( $record['data'], true );
 
-                                    if( $tag ) {
-                                        $item_metas[] = $tag;
-                                    }
-                                    
-                                }
-                            }
-                        }
+        if ( empty( $data['field_data'] ) || ! is_array( $data['field_data'] ) ) {
+            continue;
+        }
 
-                        if( $type == 'user' && false !== strpos( $field, 'usermeta_' ) ) {
-                            preg_match_all( '/usermeta_.+?\}\}/', $field, $matches );
+        // Field values may be nested arrays (e.g. repeater/multi-row mappings), so collect every string at any depth.
+        $values = array();
 
-                            if( isset( $matches[0] ) ) {
-                                foreach( $matches[0] as $match ) {
-                                    $tag = str_replace( '}}', '', $match );
+        array_walk_recursive( $data['field_data'], function( $value ) use ( &$values ) {
+            if ( is_string( $value ) ) {
+                $values[] = $value;
+            }
+        } );
 
-                                    if( $tag ) {
-                                        $item_metas[] = $tag;
-                                    }
-                                    
-                                }
-                            }
-                        }
+        foreach ( $values as $field ) {
+            if ( false === strpos( $field, $prefix ) ) {
+                continue;
+            }
+
+            preg_match_all( '/' . $prefix . '.+?\}\}/', $field, $matches );
+
+            if ( ! empty( $matches[0] ) ) {
+                foreach ( $matches[0] as $match ) {
+                    $tag = str_replace( '}}', '', $match );
+
+                    if ( $tag ) {
+                        $item_metas[] = $tag;
                     }
                 }
             }

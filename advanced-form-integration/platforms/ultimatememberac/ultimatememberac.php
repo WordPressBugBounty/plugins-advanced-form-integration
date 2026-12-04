@@ -60,9 +60,9 @@ function adfoin_get_ultimatememberac_fields() {
     adfoin_verify_nonce();
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. If a user with this email exists, it is only updated when it is the logged-in user who submitted the form; otherwise a new user is created.', 'advanced-form-integration' ) ),
         array( 'key' => 'name', 'value' => __( 'User Display Name', 'advanced-form-integration' ), 'description' => __( 'Only used if a new user is created.', 'advanced-form-integration' ) ),
-        array( 'key' => 'meta_key', 'value' => __( 'Field Key', 'advanced-form-integration' ), 'description' => __( 'Required. The UM profile field\'s meta key (e.g. description, phone_number).', 'advanced-form-integration' ) ),
+        array( 'key' => 'meta_key', 'value' => __( 'Field Key', 'advanced-form-integration' ), 'description' => __( 'Required. Type the UM profile field\'s meta key (e.g. description, phone_number). Form fields are not accepted here.', 'advanced-form-integration' ) ),
         array( 'key' => 'value', 'value' => __( 'Value', 'advanced-form-integration' ), 'description' => __( 'Required.', 'advanced-form-integration' ) ),
     );
 
@@ -144,6 +144,43 @@ function adfoin_ultimatememberac_is_sensitive_key( $meta_key ) {
     return false;
 }
 
+/**
+ * Whether the submission may update the account that owns $email.
+ * True when no account uses the email yet (one is created) or when it is
+ * the logged-in user's own account.
+ */
+function adfoin_ultimatememberac_may_update_existing( $email, $record, $prepared_data ) {
+    $user = get_user_by( 'email', $email );
+
+    if ( ! $user ) {
+        return true;
+    }
+
+    /**
+     * Filter whether a form submission may update an existing user's
+     * Ultimate Member profile. Default: only the logged-in owner.
+     *
+     * @param bool  $allowed       Whether the update is allowed.
+     * @param int   $user_id       Matched user ID.
+     * @param array $record        Integration record.
+     * @param array $prepared_data Parsed field values.
+     */
+    return (bool) apply_filters( 'adfoin_ultimatememberac_allow_existing_user', get_current_user_id() === (int) $user->ID, (int) $user->ID, $record, $prepared_data );
+}
+
+add_filter( 'adfoin_should_queue', 'adfoin_ultimatememberac_should_queue', 10, 2 );
+
+/**
+ * Run synchronously: the ownership check needs the user who submitted the
+ * form, and a queued job runs with no logged-in user.
+ */
+function adfoin_ultimatememberac_should_queue( $should_queue, $record ) {
+    if ( isset( $record['action_provider'] ) && 'ultimatememberac' === $record['action_provider'] ) {
+        return false;
+    }
+    return $should_queue;
+}
+
 add_action( 'adfoin_ultimatememberac_job_queue', 'adfoin_ultimatememberac_job_queue', 10, 1 );
 
 function adfoin_ultimatememberac_job_queue( $data ) {
@@ -194,9 +231,18 @@ function adfoin_ultimatememberac_send_data( $record, $posted_data ) {
 
     if ( empty( $prepared_data['email'] ) || ! is_email( $prepared_data['email'] ) || empty( $prepared_data['meta_key'] ) || ! isset( $prepared_data['value'] ) ) {
         $response_body['message'] = __( 'Email, field key, and value are all required.', 'advanced-form-integration' );
+    } elseif ( isset( $field_data['meta_key'] ) && is_string( $field_data['meta_key'] ) && false !== strpos( $field_data['meta_key'], '{{' ) ) {
+        // SECURITY: the field key must be typed in by the admin; a key taken
+        // from the submission would let the submitter pick any user meta.
+        $response_body['message'] = __( 'The field key must be entered directly, not taken from a form field.', 'advanced-form-integration' );
     } elseif ( adfoin_ultimatememberac_is_sensitive_key( $prepared_data['meta_key'] ) ) {
         // SECURITY: Reject attempts to modify sensitive user fields.
         $response_body['message'] = __( 'The specified field key is not allowed to be updated through form submissions for security reasons.', 'advanced-form-integration' );
+    } elseif ( ! adfoin_ultimatememberac_may_update_existing( $prepared_data['email'], $record, $prepared_data ) ) {
+        // SECURITY: a matched account may only be updated by its own
+        // logged-in owner, otherwise anyone could edit another member's
+        // profile (including an administrator's) through a public form.
+        $response_body['message'] = __( 'A user with this email already exists. It was not updated because it is not the logged-in user who submitted the form.', 'advanced-form-integration' );
     } else {
         $user_id = adfoin_ultimatememberac_find_or_create_user( $prepared_data['email'], isset( $prepared_data['name'] ) ? $prepared_data['name'] : '' );
 
