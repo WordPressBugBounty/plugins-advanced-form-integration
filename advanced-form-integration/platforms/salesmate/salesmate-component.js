@@ -12,11 +12,14 @@ Vue.component('salesmate', {
             tagsLoading: false,
             fields: [
                 { type: 'text', value: 'email', title: 'Email', task: ['create_contact', 'create_deal'], required: true },
-                { type: 'text', value: 'firstName', title: 'First Name', task: ['create_contact'], required: true },
+                { type: 'text', value: 'firstName', title: 'First Name', task: ['create_contact'], required: false },
                 { type: 'text', value: 'lastName', title: 'Last Name', task: ['create_contact'], required: false },
+                { type: 'text', value: 'jobTitle', title: 'Job Title', task: ['create_contact'], required: false },
                 { type: 'text', value: 'title', title: 'Deal Title', task: ['create_deal'], required: true },
                 { type: 'text', value: 'companyName', title: 'Company Name', task: ['create_company'], required: true },
-                { type: 'text', value: 'phone', title: 'Phone', task: ['create_contact', 'create_company'], required: false }
+                { type: 'text', value: 'phone', title: 'Phone', task: ['create_contact', 'create_company'], required: false },
+                { type: 'text', value: 'mobile', title: 'Mobile', task: ['create_contact'], required: false },
+                { type: 'text', value: 'website', title: 'Website', task: ['create_contact'], required: false }
             ]
         };
     },

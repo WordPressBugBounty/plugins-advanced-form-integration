@@ -35,8 +35,6 @@ function adfoin_salesmate_settings_view( $current_tab ) {
         'platform' => $key,
         'fields'   => array(
             array( 'key' => 'domain', 'label' => __( 'Salesmate Domain (without https://)', 'advanced-form-integration' ), 'hidden' => false ),
-            array( 'key' => 'clientId', 'label' => __( 'Client ID', 'advanced-form-integration' ), 'hidden' => false ),
-            array( 'key' => 'clientSecret', 'label' => __( 'Client Secret', 'advanced-form-integration' ), 'hidden' => true ),
             array( 'key' => 'accessToken', 'label' => __( 'Access Token', 'advanced-form-integration' ), 'hidden' => true ),
         ),
     ) );
@@ -57,16 +55,14 @@ function adfoin_salesmate_settings_view( $current_tab ) {
                 </ol>
             </li>
         </ol>
-        <p>%8$s</p>
-        <p>%9$s</p>',
-        esc_html__( 'Enable API access', 'advanced-form-integration' ),
-        esc_html__( 'Log in to Salesmate and go to Setup → Apps & Add-ons → API & SDK.', 'advanced-form-integration' ),
-        esc_html__( 'Create an API client to obtain the Client ID and Client Secret, then generate an Access Token.', 'advanced-form-integration' ),
-        esc_html__( 'Confirm your workspace domain (for example, mycompany.salesmate.io).', 'advanced-form-integration' ),
+        <p>%8$s</p>',
+        esc_html__( 'Get your Access Token', 'advanced-form-integration' ),
+        esc_html__( 'Log in to Salesmate, click your profile picture and choose Go to my account.', 'advanced-form-integration' ),
+        esc_html__( 'Open the Access Key tab and copy the Session Token.', 'advanced-form-integration' ),
+        esc_html__( 'Note your workspace domain (for example, mycompany.salesmate.io).', 'advanced-form-integration' ),
         esc_html__( 'Configure AFI', 'advanced-form-integration' ),
-        esc_html__( 'Paste the domain (without https://), Client ID, Client Secret, and Access Token above.', 'advanced-form-integration' ),
-        esc_html__( 'Save the credentials. Repeat to add additional workspaces or tokens.', 'advanced-form-integration' ),
-        esc_html__( 'AFI sends JSON requests to https://{domain}/apis/v1/ with the token headers required by Salesmate.', 'advanced-form-integration' ),
+        esc_html__( 'Click Add Account, enter a title, the domain (without https://) and paste the token as the Access Token.', 'advanced-form-integration' ),
+        esc_html__( 'Save the account. Repeat to add more workspaces or users.', 'advanced-form-integration' ),
         esc_html__( 'Upgrade to Salesmate [PRO] to assign tags, owners, and deals, or to trigger built-in sequences.', 'advanced-form-integration' )
     );
 
@@ -147,9 +143,10 @@ function adfoin_get_salesmate_fields() {
         array( 'key' => 'firstName', 'value' => __( 'First Name', 'advanced-form-integration' ) ),
         array( 'key' => 'lastName', 'value' => __( 'Last Name', 'advanced-form-integration' ) ),
         array( 'key' => 'email', 'value' => __( 'Email', 'advanced-form-integration' ), 'required' => true ),
-        array( 'key' => 'company', 'value' => __( 'Company', 'advanced-form-integration' ) ),
         array( 'key' => 'jobTitle', 'value' => __( 'Job Title', 'advanced-form-integration' ) ),
         array( 'key' => 'phone', 'value' => __( 'Phone', 'advanced-form-integration' ) ),
+        array( 'key' => 'mobile', 'value' => __( 'Mobile', 'advanced-form-integration' ) ),
+        array( 'key' => 'website', 'value' => __( 'Website', 'advanced-form-integration' ) ),
     );
 
     wp_send_json_success( $fields );
@@ -204,26 +201,33 @@ function adfoin_salesmate_request( $endpoint, $method = 'GET', $data = array(), 
         return new WP_Error( 'missing_credentials', __( 'Salesmate credentials not found.', 'advanced-form-integration' ) );
     }
 
-    $domain       = isset( $credentials['domain'] ) ? trim( $credentials['domain'] ) : '';
-    $client_id    = isset( $credentials['clientId'] ) ? $credentials['clientId'] : '';
-    $client_secret= isset( $credentials['clientSecret'] ) ? $credentials['clientSecret'] : '';
-    $access_token = isset( $credentials['accessToken'] ) ? $credentials['accessToken'] : '';
+    $domain       = adfoin_salesmate_normalize_domain( isset( $credentials['domain'] ) ? $credentials['domain'] : '' );
+    $access_token = isset( $credentials['accessToken'] ) ? trim( $credentials['accessToken'] ) : '';
 
-    if ( ! $domain || ! $client_id || ! $client_secret || ! $access_token ) {
-        return new WP_Error( 'missing_auth', __( 'Salesmate domain, client ID, secret, or access token missing.', 'advanced-form-integration' ) );
+    if ( ! $domain || ! $access_token ) {
+        return new WP_Error( 'missing_auth', __( 'Salesmate domain or access token missing.', 'advanced-form-integration' ) );
     }
 
-    $base = adfoin_salesmate_get_base_url( $domain );
-    $url  = trailingslashit( $base ) . ltrim( $endpoint, '/' );
+    // Legacy endpoint names (v1) map to the current v4 endpoints.
+    $legacy = array(
+        'contacts'  => 'contact/v4',
+        'deals'     => 'deal/v4',
+        'companies' => 'company/v4',
+    );
+    $endpoint = ltrim( $endpoint, '/' );
+    if ( isset( $legacy[ $endpoint ] ) ) {
+        $endpoint = $legacy[ $endpoint ];
+    }
+
+    $url = 'https://' . $domain . '/apis/' . $endpoint;
 
     $args = array(
         'timeout' => 30,
         'method'  => $method,
         'headers' => array(
-            'Content-Type'  => 'application/json',
-            'client-id'     => $client_id,
-            'client-secret' => $client_secret,
-            'access-token'  => $access_token,
+            'Content-Type' => 'application/json',
+            'accessToken'  => $access_token,
+            'x-linkname'   => $domain,
         ),
     );
 
@@ -241,26 +245,51 @@ function adfoin_salesmate_request( $endpoint, $method = 'GET', $data = array(), 
 }
 endif;
 
+if ( ! function_exists( 'adfoin_salesmate_normalize_domain' ) ) :
+function adfoin_salesmate_normalize_domain( $domain ) {
+    $domain = strtolower( trim( (string) $domain ) );
+    $domain = preg_replace( '#^https?://#', '', $domain );
+    $domain = trim( preg_replace( '#/.*$#', '', $domain ) );
+
+    if ( $domain && false === strpos( $domain, '.' ) ) {
+        $domain .= '.salesmate.io';
+    }
+
+    return $domain;
+}
+endif;
+
 if ( ! function_exists( 'adfoin_salesmate_get_base_url' ) ) :
 function adfoin_salesmate_get_base_url( $domain ) {
-    $domain = preg_replace( '#^https?://#', '', $domain );
-
-    return 'https://' . $domain . '/apis/v1';
+    return 'https://' . adfoin_salesmate_normalize_domain( $domain ) . '/apis';
 }
 endif;
 
 if ( ! function_exists( 'adfoin_salesmate_prepare_contact_payload' ) ) :
 function adfoin_salesmate_prepare_contact_payload( $fields ) {
+    $email      = $fields['email'] ?? '';
+    $first_name = $fields['firstName'] ?? '';
+    $last_name  = $fields['lastName'] ?? '';
+
+    // Salesmate requires a last name.
+    if ( '' === $last_name ) {
+        $last_name = '' !== $first_name ? $first_name : ( $email ? strstr( $email, '@', true ) : '' );
+        if ( $last_name === $first_name ) {
+            $first_name = '';
+        }
+    }
+
     $payload = array(
-        'firstName' => $fields['firstName'] ?? '',
-        'lastName'  => $fields['lastName'] ?? '',
-        'email'     => $fields['email'] ?? '',
+        'firstName' => $first_name,
+        'lastName'  => $last_name,
+        'email'     => $email,
     );
 
     $map = array(
-        'company'  => 'company',
-        'jobTitle' => 'jobTitle',
+        'jobTitle' => 'designation',
         'phone'    => 'phone',
+        'mobile'   => 'mobile',
+        'website'  => 'website',
     );
 
     foreach ( $map as $field => $key ) {

@@ -915,6 +915,7 @@ function adfoin_get_action_platform_list() {
         'tutorlmsac'                 => 'Tutor LMS',
         'twilio'                     => 'Twilio',
         'ultimatememberac'           => 'Ultimate Member',
+        'usercom'                    => 'Positive User (User.com)',
         'velocify'                   => 'Velocify',
         'verticalresponse'           => 'Vertical Response',
         'vision6'                    => 'Vision6',

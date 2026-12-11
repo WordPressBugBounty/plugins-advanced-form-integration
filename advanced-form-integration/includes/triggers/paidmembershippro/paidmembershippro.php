@@ -50,10 +50,60 @@ function adfoin_paidmembershippro_get_userdata( $user_id ) {
         $user_data["last_name"]  = $user->last_name;
         $user_data["nickname"]   = $user->nickname;
         $user_data["avatar_url"] = get_avatar_url($user->ID);
-        $user_data["email"] = $user->user_email;
+        // {{user_email}} is the tag offered in the field list; "email" is kept
+        // for integrations that were mapped to it by hand.
+        $user_data["user_email"] = $user->user_email;
+        $user_data["email"]      = $user->user_email;
     }
 
     return $user_data;
+}
+
+/**
+ * Look up a membership level: the user's own copy first, then the level itself.
+ *
+ * @return object|null
+ */
+function adfoin_paidmembershippro_get_level( $user_id, $level_id ) {
+    $level_id = absint( $level_id );
+
+    if ( ! $level_id ) {
+        return null;
+    }
+
+    $level = null;
+
+    if ( $user_id && function_exists( 'pmpro_getSpecificMembershipLevelForUser' ) ) {
+        $level = pmpro_getSpecificMembershipLevelForUser( $user_id, $level_id );
+    }
+
+    if ( empty( $level ) && function_exists( 'pmpro_getLevel' ) ) {
+        $level = pmpro_getLevel( $level_id );
+    }
+
+    return is_object( $level ) ? $level : null;
+}
+
+/**
+ * Membership level values exposed to integrations (empty when unknown).
+ */
+function adfoin_paidmembershippro_level_data( $level ) {
+    $props = array(
+        'membershipId'   => 'id',
+        'membershipName' => 'name',
+        'description'    => 'description',
+        'confirmation'   => 'confirmation',
+        'initialPayment' => 'initial_payment',
+        'billingAmount'  => 'billing_amount',
+    );
+
+    $data = array();
+
+    foreach ( $props as $key => $prop ) {
+        $data[ $key ] = ( is_object( $level ) && isset( $level->$prop ) ) ? $level->$prop : '';
+    }
+
+    return $data;
 }
 
 // Send data
@@ -75,16 +125,9 @@ function adfoin_paidmembershippro_change_membership_level( $level_id, $user_id, 
         return;
     }
 
-    $level = pmpro_getSpecificMembershipLevelForUser( $user_id, $level_id );
+    $level = adfoin_paidmembershippro_get_level( $user_id, $level_id );
 
-    $data = array(
-        'membershipId'   => $level->id,
-        'membershipName' => $level->name,
-        'description'    => $level->description,
-        'confirmation'   => $level->confirmation,
-        'initialPayment' => $level->initial_payment,
-        'billingAmount'  => $level->billing_amount
-    );
+    $data = adfoin_paidmembershippro_level_data( $level );
 
     $user_data = adfoin_paidmembershippro_get_userdata( $user_id );
     $data = array_merge( $data, $user_data );
@@ -106,16 +149,10 @@ function adfoin_paidmembershippro_cancel_membership_level( $level_id, $user_id, 
         return;
     }
 
-    $level = pmpro_getSpecificMembershipLevelForUser( $user_id, $level_id );
+    // The user no longer has the cancelled level, so look it up by its ID.
+    $level = adfoin_paidmembershippro_get_level( 0, $cancel_level );
 
-    $data = array(
-        'membershipId'   => $level->id,
-        'membershipName' => $level->name,
-        'description'    => $level->description,
-        'confirmation'   => $level->confirmation,
-        'initialPayment' => $level->initial_payment,
-        'billingAmount'  => $level->billing_amount
-    );
+    $data = adfoin_paidmembershippro_level_data( $level );
 
     $user_data = adfoin_paidmembershippro_get_userdata( $user_id );
     $data = array_merge( $data, $user_data );
@@ -133,21 +170,14 @@ function adfoin_paidmembershippro_purchase_membership_level( $user_id, $order ) 
         return;
     }
 
-    $user = $order->getUser();
-    $membership = $order->getMembershipLevel();
-    $user_id = $user->ID;
-    $membership_id = $membership->id;
+    $user          = is_object( $order ) && method_exists( $order, 'getUser' ) ? $order->getUser() : null;
+    $membership    = is_object( $order ) && method_exists( $order, 'getMembershipLevel' ) ? $order->getMembershipLevel() : null;
+    $user_id       = ! empty( $user->ID ) ? $user->ID : $user_id;
+    $membership_id = ! empty( $membership->id ) ? $membership->id : ( ! empty( $order->membership_id ) ? $order->membership_id : 0 );
 
-    $level = pmpro_getSpecificMembershipLevelForUser( $user_id, $membership_id );
+    $level = adfoin_paidmembershippro_get_level( $user_id, $membership_id );
 
-    $data = array(
-        'membershipId'   => $level->id,
-        'membershipName' => $level->name,
-        'description'    => $level->description,
-        'confirmation'   => $level->confirmation,
-        'initialPayment' => $level->initial_payment,
-        'billingAmount'  => $level->billing_amount
-    );
+    $data = adfoin_paidmembershippro_level_data( $level );
 
     $user_data = adfoin_paidmembershippro_get_userdata( $user_id );
     $data = array_merge( $data, $user_data );
@@ -165,16 +195,9 @@ function adfoin_paidmembershippro_membership_expiry( $user_id, $membership_id ) 
         return;
     }
 
-    $level = pmpro_getSpecificMembershipLevelForUser( $user_id, $membership_id );
+    $level = adfoin_paidmembershippro_get_level( $user_id, $membership_id );
 
-    $data = array(
-        'membershipId'   => $level->id,
-        'membershipName' => $level->name,
-        'description'    => $level->description,
-        'confirmation'   => $level->confirmation,
-        'initialPayment' => $level->initial_payment,
-        'billingAmount'  => $level->billing_amount
-    );
+    $data = adfoin_paidmembershippro_level_data( $level );
 
     $user_data = adfoin_paidmembershippro_get_userdata( $user_id );
     $data = array_merge( $data, $user_data );

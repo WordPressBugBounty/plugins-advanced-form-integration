@@ -248,12 +248,34 @@ function adfoin_flodesk_send_data( $record, $posted_data ) {
             )
         );
 
+        $subscriber_data['email'] = adfoin_flodesk_valid_email( $subscriber_data, $record );
+
+        if ( ! $subscriber_data['email'] ) {
+            return;
+        }
+
         $return = adfoin_flodesk_request( 'subscribers', 'POST', $subscriber_data, $record, $cred_id );
 
         if( !is_wp_error( $return ) && !empty( $segment_id ) ) {
-            adfoin_flodesk_request( "subscribers/{$subscriber_data['email']}/segments", 'POST', array('segment_ids' => array($segment_id)), $record, $cred_id );
+            adfoin_flodesk_request( 'subscribers/' . rawurlencode( $subscriber_data['email'] ) . '/segments', 'POST', array('segment_ids' => array($segment_id)), $record, $cred_id );
         }
     }
 
     return;
+}
+
+/**
+ * Return the subscriber email if it is valid; otherwise log the skip and return ''.
+ * Flodesk rejects a request without an email with an unhelpful
+ * "cannot unmarshal array" error, so it is never sent.
+ */
+function adfoin_flodesk_valid_email( $subscriber_data, $record ) {
+    $email = isset( $subscriber_data['email'] ) ? sanitize_email( trim( (string) $subscriber_data['email'] ) ) : '';
+
+    if ( ! is_email( $email ) ) {
+        adfoin_log_skipped_action( $record, 'flodesk', __( 'Flodesk: the mapped email field is empty or invalid for this submission. Check the Email field mapping.', 'advanced-form-integration' ) );
+        return '';
+    }
+
+    return $email;
 }

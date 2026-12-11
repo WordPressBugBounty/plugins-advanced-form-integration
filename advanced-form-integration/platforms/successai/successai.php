@@ -1,10 +1,10 @@
 <?php
 
 /**
- * Success.ai — Add Lead to Campaign via POST /api/v2/leads.
+ * Success.ai — Add Contact to Campaign via POST /v2/contact/add.
  *
  * Multi-account credential storage via ADFOIN_Account_Manager.
- * Auth: Authorization: Bearer {api_key}.
+ * Auth: x-api-key header.
  *
  * @link https://api.success.ai/api/docs
  */
@@ -15,7 +15,7 @@ function adfoin_successai_actions( $actions ) {
     $actions['successai'] = array(
         'title' => __( 'Success.ai', 'advanced-form-integration' ),
         'tasks' => array(
-            'add_lead' => __( 'Add Lead to Campaign', 'advanced-form-integration' ),
+            'add_lead' => __( 'Add Contact to Campaign', 'advanced-form-integration' ),
         ),
     );
 
@@ -48,15 +48,15 @@ function adfoin_successai_settings_view( $current_tab ) {
             'type'          => 'text',
             'required'      => true,
             'mask'          => true,
-            'placeholder'   => __( 'Success.ai dashboard → Settings → API', 'advanced-form-integration' ),
+            'placeholder'   => __( 'Success.ai → Settings → API', 'advanced-form-integration' ),
             'show_in_table' => true,
         ),
     );
 
     $instructions = sprintf(
         '<ol><li>%s</li><li>%s</li></ol>',
-        esc_html__( 'In Success.ai go to Settings → API and generate / copy your key.', 'advanced-form-integration' ),
-        esc_html__( 'Paste it below. AFI sends Authorization: Bearer {key} to api.success.ai/api/v2/.', 'advanced-form-integration' )
+        esc_html__( 'In Success.ai open Settings → API and copy your API key.', 'advanced-form-integration' ),
+        esc_html__( 'Paste it below and save. Your campaigns will then be listed in the integration settings.', 'advanced-form-integration' )
     );
 
     ADFOIN_Account_Manager::render_settings_view( 'successai', __( 'Success.ai', 'advanced-form-integration' ), $fields, $instructions );
@@ -83,8 +83,18 @@ function adfoin_save_successai_credentials() {
 add_action( 'adfoin_action_fields', 'adfoin_successai_action_fields' );
 
 function adfoin_successai_action_fields() {
+    adfoin_successai_render_action_template( 'successai' );
+}
+
+/**
+ * Action template shared by the free and Pro components.
+ *
+ * @param string $platform 'successai' or 'successaipro'.
+ */
+function adfoin_successai_render_action_template( $platform ) {
+    $is_pro = ( 'successaipro' === $platform );
     ?>
-    <script type="text/template" id="successai-action-template">
+    <script type="text/template" id="<?php echo esc_attr( $platform ); ?>-action-template">
         <table class="form-table" v-if="action.task == 'add_lead'">
             <tr>
                 <th scope="row"><?php esc_html_e( 'Map Fields', 'advanced-form-integration' ); ?></th>
@@ -109,11 +119,15 @@ function adfoin_successai_action_fields() {
 
             <tr class="alternate">
                 <td scope="row-title">
-                    <label><?php esc_html_e( 'Campaign ID', 'advanced-form-integration' ); ?></label>
+                    <label><?php esc_html_e( 'Campaign', 'advanced-form-integration' ); ?></label>
                 </td>
                 <td>
-                    <input type="text" name="fieldData[campaign]" v-model="fielddata.campaign">
-                    <p class="description"><?php esc_html_e( 'Copy the campaign ID from the Success.ai campaign URL or the campaigns list endpoint.', 'advanced-form-integration' ); ?></p>
+                    <select name="fieldData[campaign]" v-model="fielddata.campaign" required="required">
+                        <option value=""><?php esc_html_e( 'Select Campaign...', 'advanced-form-integration' ); ?></option>
+                        <option v-for="(name, id) in campaigns" :value="id">{{ name }}</option>
+                    </select>
+                    <div class="afi-spinner" v-bind:class="{'is-active': campaignLoading}"></div>
+                    <p class="description" v-if="campaignError">{{ campaignError }}</p>
                 </td>
             </tr>
 
@@ -123,10 +137,81 @@ function adfoin_successai_action_fields() {
                 v-bind:trigger="trigger"
                 v-bind:action="action"
                 v-bind:fielddata="fielddata"></editable-field>
-            <?php adfoin_pro_feature_notice( 'add_lead', 'Success.ai [PRO]', 'custom variables' ); ?>
+
+            <?php if ( $is_pro ) : ?>
+            <tr class="alternate">
+                <td scope="row-title">
+                    <label><?php esc_html_e( 'Custom Variables', 'advanced-form-integration' ); ?></label>
+                </td>
+                <td>
+                    <table>
+                        <tr v-for="(row, index) in fielddata.customVariables" :key="index">
+                            <td>
+                                <input type="text" :name="'fieldData[customVariables]['+index+'][key]'" v-model="row.key" placeholder="<?php esc_attr_e( 'Variable name', 'advanced-form-integration' ); ?>">
+                            </td>
+                            <td>
+                                <input type="text" :name="'fieldData[customVariables]['+index+'][value]'" v-model="row.value" placeholder="<?php esc_attr_e( 'Form tag or text', 'advanced-form-integration' ); ?>">
+                            </td>
+                            <td>
+                                <button type="button" class="button" @click="removeCustomVariable(index)">&times;</button>
+                            </td>
+                        </tr>
+                    </table>
+                    <button type="button" class="button" @click="addCustomVariable"><?php esc_html_e( '+ Add Custom Variable', 'advanced-form-integration' ); ?></button>
+                    <p class="description"><?php esc_html_e( 'Use the same variable names as in your campaign templates.', 'advanced-form-integration' ); ?></p>
+                </td>
+            </tr>
+            <?php else : ?>
+                <?php adfoin_pro_feature_notice( 'add_lead', 'Success.ai [PRO]', 'icebreaker and custom variables' ); ?>
+            <?php endif; ?>
         </table>
     </script>
     <?php
+}
+
+add_action( 'wp_ajax_adfoin_get_successai_campaigns', 'adfoin_get_successai_campaigns', 10, 0 );
+
+/**
+ * AJAX: list campaigns for the selected account (id => name).
+ */
+function adfoin_get_successai_campaigns() {
+    adfoin_verify_nonce();
+
+    $cred_id = isset( $_POST['credId'] ) ? sanitize_text_field( wp_unslash( $_POST['credId'] ) ) : '';
+
+    if ( ! $cred_id ) {
+        wp_send_json_error( __( 'Select an account first.', 'advanced-form-integration' ) );
+    }
+
+    $campaigns = array();
+    $limit     = 50;
+
+    for ( $page = 0; $page < 20; $page++ ) {
+        $body = adfoin_successai_body(
+            adfoin_successai_request( 'campaign/list', 'GET', array( 'skip' => $page * $limit, 'limit' => $limit ), array(), $cred_id )
+        );
+
+        if ( is_wp_error( $body ) ) {
+            if ( $campaigns ) {
+                break;
+            }
+            wp_send_json_error( $body->get_error_message() );
+        }
+
+        $items = isset( $body['data'] ) && is_array( $body['data'] ) ? $body['data'] : array();
+
+        foreach ( $items as $item ) {
+            if ( ! empty( $item['_id'] ) ) {
+                $campaigns[ (string) $item['_id'] ] = isset( $item['name'] ) && '' !== $item['name'] ? (string) $item['name'] : (string) $item['_id'];
+            }
+        }
+
+        if ( count( $items ) < $limit ) {
+            break;
+        }
+    }
+
+    wp_send_json_success( $campaigns );
 }
 
 add_action( 'wp_ajax_adfoin_get_successai_fields', 'adfoin_get_successai_fields', 10, 0 );
@@ -137,15 +222,31 @@ function adfoin_get_successai_fields() {
     wp_send_json_success( adfoin_successai_base_fields() );
 }
 
+/**
+ * Mappable contact fields. Keys are kept from earlier versions so saved
+ * integrations keep their mappings; adfoin_successai_api_keys() translates them.
+ */
 function adfoin_successai_base_fields() {
     return array(
         array( 'key' => 'email',        'value' => __( 'Email', 'advanced-form-integration' ), 'required' => true ),
         array( 'key' => 'first_name',   'value' => __( 'First Name', 'advanced-form-integration' ) ),
         array( 'key' => 'last_name',    'value' => __( 'Last Name', 'advanced-form-integration' ) ),
         array( 'key' => 'company_name', 'value' => __( 'Company Name', 'advanced-form-integration' ) ),
-        array( 'key' => 'phone',        'value' => __( 'Phone', 'advanced-form-integration' ) ),
         array( 'key' => 'website',      'value' => __( 'Website', 'advanced-form-integration' ) ),
-        array( 'key' => 'linkedin_url', 'value' => __( 'LinkedIn URL', 'advanced-form-integration' ) ),
+        array( 'key' => 'location',     'value' => __( 'Location', 'advanced-form-integration' ) ),
+    );
+}
+
+/**
+ * Saved field key => Success.ai contact property.
+ */
+function adfoin_successai_api_keys() {
+    return array(
+        'first_name'   => 'firstName',
+        'last_name'    => 'lastName',
+        'company_name' => 'companyName',
+        'website'      => 'website',
+        'location'     => 'location',
     );
 }
 
@@ -167,46 +268,102 @@ function adfoin_successai_send_data( $record, $posted_data ) {
     }
 
     $field_data = isset( $record_data['field_data'] ) ? $record_data['field_data'] : array();
-    $cred_id    = isset( $field_data['credId'] )   ? $field_data['credId']   : '';
-    $campaign   = isset( $field_data['campaign'] ) ? trim( (string) $field_data['campaign'] ) : '';
+    $contact    = adfoin_successai_build_contact( $field_data, $posted_data, $record );
 
-    if ( ! $cred_id || ! $campaign ) {
+    if ( ! $contact ) {
         return;
     }
 
+    $contact = apply_filters( 'adfoin_successai_lead_payload', $contact, $field_data, $posted_data );
+
+    adfoin_successai_add_contact( $field_data, $contact, $record );
+}
+
+/**
+ * Build the contact object from the mapped standard fields.
+ *
+ * @return array Empty when the submission has no valid email (skip is logged).
+ */
+function adfoin_successai_build_contact( $field_data, $posted_data, $record ) {
     $email = isset( $field_data['email'] )
-        ? sanitize_email( adfoin_get_parsed_values( $field_data['email'], $posted_data ) )
+        ? sanitize_email( trim( (string) adfoin_get_parsed_values( $field_data['email'], $posted_data ) ) )
         : '';
 
-    if ( ! $email ) {
-        return;
+    if ( ! is_email( $email ) ) {
+        adfoin_log_skipped_action( $record, 'successai', __( 'Success.ai: no valid email address in the submission.', 'advanced-form-integration' ) );
+        return array();
     }
 
-    $payload = array(
-        'campaign' => $campaign,
-        'email'    => $email,
-    );
+    $contact = array( 'email' => $email );
 
-    foreach ( array( 'first_name', 'last_name', 'company_name', 'phone', 'website', 'linkedin_url' ) as $key ) {
+    foreach ( adfoin_successai_api_keys() as $key => $api_key ) {
         if ( empty( $field_data[ $key ] ) ) {
             continue;
         }
         $value = trim( (string) adfoin_get_parsed_values( $field_data[ $key ], $posted_data ) );
         if ( '' !== $value ) {
-            $payload[ $key ] = $value;
+            $contact[ $api_key ] = $value;
         }
     }
 
-    $payload = apply_filters( 'adfoin_successai_lead_payload', $payload, $field_data, $posted_data );
+    return $contact;
+}
 
-    adfoin_successai_request( 'leads', 'POST', $payload, $record, $cred_id );
+/**
+ * Send one contact to the selected campaign.
+ */
+function adfoin_successai_add_contact( $field_data, $contact, $record ) {
+    $cred_id  = isset( $field_data['credId'] ) ? $field_data['credId'] : '';
+    $campaign = isset( $field_data['campaign'] ) ? trim( (string) $field_data['campaign'] ) : '';
+
+    if ( ! $cred_id || ! $campaign ) {
+        adfoin_log_skipped_action( $record, 'successai', __( 'Success.ai: account or campaign is not selected.', 'advanced-form-integration' ) );
+        return;
+    }
+
+    return adfoin_successai_request(
+        'contact/add',
+        'POST',
+        array(
+            'campaignId' => $campaign,
+            'contacts'   => array( $contact ),
+        ),
+        $record,
+        $cred_id
+    );
+}
+
+/**
+ * Decode a successful response, or return a WP_Error with the API message.
+ *
+ * @param array|WP_Error $response
+ * @return array|WP_Error
+ */
+function adfoin_successai_body( $response ) {
+    if ( is_wp_error( $response ) ) {
+        return $response;
+    }
+
+    $code = (int) wp_remote_retrieve_response_code( $response );
+    $body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+    if ( $code < 200 || $code >= 300 || ( is_array( $body ) && isset( $body['success'] ) && false === $body['success'] ) ) {
+        $message = is_array( $body ) && ! empty( $body['message'] ) ? $body['message'] : ( is_array( $body ) && ! empty( $body['error'] ) ? $body['error'] : '' );
+        if ( 'ERR_AUTH_FAILED' === $message || 401 === $code ) {
+            $message = __( 'Success.ai rejected the API key.', 'advanced-form-integration' );
+        }
+        /* translators: %d: HTTP status code */
+        return new WP_Error( 'successai_http_' . $code, $message ? $message : sprintf( __( 'Success.ai returned HTTP %d.', 'advanced-form-integration' ), $code ) );
+    }
+
+    return is_array( $body ) ? $body : array();
 }
 
 if ( ! function_exists( 'adfoin_successai_request' ) ) :
 /**
  * Call the Success.ai v2 API.
  *
- * @param string $endpoint Path under /api/v2/.
+ * @param string $endpoint Path under /v2/.
  * @param string $method   HTTP verb.
  * @param mixed  $data     Body (POST/PUT/PATCH) or query (GET).
  * @param array  $record   Submission record for logging.
@@ -228,21 +385,21 @@ function adfoin_successai_request( $endpoint, $method = 'GET', $data = array(), 
         return new WP_Error( 'successai_missing_key', __( 'Success.ai API key is missing.', 'advanced-form-integration' ) );
     }
 
-    $url    = 'https://api.success.ai/api/v2/' . ltrim( $endpoint, '/' );
+    $url    = 'https://api.success.ai/v2/' . ltrim( $endpoint, '/' );
     $method = strtoupper( $method );
 
     $args = array(
         'timeout' => 30,
         'method'  => $method,
         'headers' => array(
-            'Authorization' => 'Bearer ' . $api_key,
-            'Accept'        => 'application/json',
+            'x-api-key' => $api_key,
+            'Accept'    => 'application/json',
         ),
     );
 
     if ( 'GET' === $method ) {
         if ( is_array( $data ) && ! empty( $data ) ) {
-            $url = add_query_arg( $data, $url );
+            $url = add_query_arg( array_map( 'rawurlencode', $data ), $url );
         }
     } else {
         $args['headers']['Content-Type'] = 'application/json';
@@ -252,7 +409,9 @@ function adfoin_successai_request( $endpoint, $method = 'GET', $data = array(), 
     $response = wp_remote_request( $url, $args );
 
     if ( $record ) {
-        adfoin_add_to_log( $response, $url, $args, $record );
+        $log_args                         = $args;
+        $log_args['headers']['x-api-key'] = '***';
+        adfoin_add_to_log( $response, $url, $log_args, $record );
     }
 
     return $response;

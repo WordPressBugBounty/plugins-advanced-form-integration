@@ -1,74 +1,94 @@
 /**
- * Advanced Form Integration — "successai" action component.
+ * Advanced Form Integration - "successai" action component.
  * Loaded on demand by adfoinComponentLoader.loadPlatform("successai").
  */
 
-Vue.component('successai', {
-    props: ["trigger", "action", "fielddata"],
-    data: function () {
+if (typeof window.adfoinSuccessaiComponent !== 'function') {
+    window.adfoinSuccessaiFields = [
+        { value: 'email',        title: 'Email',        required: true },
+        { value: 'first_name',   title: 'First Name' },
+        { value: 'last_name',    title: 'Last Name' },
+        { value: 'company_name', title: 'Company Name' },
+        { value: 'website',      title: 'Website' },
+        { value: 'location',     title: 'Location' }
+    ];
+
+    window.adfoinSuccessaiComponent = function (name, extraFields, withCustomVariables) {
         return {
-            credLoading: false,
-            fieldsLoading: false,
-            credentialsList: [],
-            fields: []
-        };
-    },
-    methods: {
-        getCredentials: function () {
-            var that = this;
-            this.credLoading = true;
-            jQuery.post(ajaxurl, {
-                action: 'adfoin_get_successai_credentials',
-                _nonce: adfoin.nonce
-            }, function (response) {
-                that.credLoading = false;
-                if (response && response.success && Array.isArray(response.data)) {
-                    that.credentialsList = response.data;
-                }
-            }).fail(function () {
-                that.credLoading = false;
-            });
-        },
-        loadFields: function () {
-            var that = this;
-            this.fieldsLoading = true;
-            jQuery.post(ajaxurl, {
-                action: 'adfoin_get_successai_fields',
-                _nonce: adfoin.nonce
-            }, function (response) {
-                that.fieldsLoading = false;
-                if (response && response.success && Array.isArray(response.data)) {
-                    that.fields = response.data.map(function (single) {
-                        return {
-                            type: single.type || 'text',
-                            value: single.key,
-                            title: single.value,
-                            task: ['add_lead'],
-                            required: !!single.required
-                        };
+            props: ['trigger', 'action', 'fielddata'],
+            data: function () {
+                return {
+                    credLoading: false,
+                    campaignLoading: false,
+                    campaignError: '',
+                    credentialsList: [],
+                    campaigns: {},
+                    fields: window.adfoinSuccessaiFields.concat(extraFields || []).map(function (f) {
+                        return { type: f.type || 'text', value: f.value, title: f.title, task: ['add_lead'], required: !!f.required };
+                    })
+                };
+            },
+            methods: {
+                getCredentials: function () {
+                    var that = this;
+                    this.credLoading = true;
+                    jQuery.post(ajaxurl, { action: 'adfoin_get_successai_credentials', _nonce: adfoin.nonce }, function (response) {
+                        that.credLoading = false;
+                        if (response && response.success && Array.isArray(response.data)) {
+                            that.credentialsList = response.data;
+                        }
+                    }).fail(function () { that.credLoading = false; });
+                },
+                getCampaigns: function () {
+                    var that = this;
+                    this.campaigns = {};
+                    this.campaignError = '';
+                    if (!this.fielddata.credId) {
+                        return;
+                    }
+                    this.campaignLoading = true;
+                    jQuery.post(ajaxurl, { action: 'adfoin_get_successai_campaigns', credId: this.fielddata.credId, _nonce: adfoin.nonce }, function (response) {
+                        that.campaignLoading = false;
+                        if (response && response.success) {
+                            that.campaigns = response.data || {};
+                        } else {
+                            that.campaignError = (response && typeof response.data === 'string') ? response.data : 'Could not load campaigns.';
+                        }
+                    }).fail(function () {
+                        that.campaignLoading = false;
+                        that.campaignError = 'Could not load campaigns.';
                     });
-                } else {
-                    that.fields = [];
+                },
+                addCustomVariable: function () {
+                    this.fielddata.customVariables.push({ key: '', value: '' });
+                },
+                removeCustomVariable: function (index) {
+                    this.fielddata.customVariables.splice(index, 1);
                 }
-            }).fail(function () {
-                that.fields = [];
-                that.fieldsLoading = false;
-            });
-        }
-    },
-    mounted: function () {
-        var defaults = {
-            credId:   '',
-            campaign: ''
+            },
+            watch: {
+                'fielddata.credId': function (n, o) { if (n !== o) { this.getCampaigns(); } }
+            },
+            mounted: function () {
+                var that = this;
+                var defaults = { credId: '', campaign: '' };
+                if (withCustomVariables) {
+                    defaults.customVariables = [];
+                }
+                Object.keys(defaults).forEach(function (k) {
+                    if (typeof that.fielddata[k] === 'undefined') {
+                        that.$set(that.fielddata, k, defaults[k]);
+                    }
+                });
+                if (withCustomVariables && !Array.isArray(this.fielddata.customVariables)) {
+                    this.$set(this.fielddata, 'customVariables', []);
+                }
+                this.getCredentials();
+                this.getCampaigns();
+            },
+            template: '#' + name + '-action-template'
         };
-        var that = this;
-        Object.keys(defaults).forEach(function (k) {
-            if (typeof that.fielddata[k] === 'undefined') {
-                that.$set(that.fielddata, k, defaults[k]);
-            }
-        });
-        this.getCredentials();
-        this.loadFields();
-    },
-    template: '#successai-action-template'
-});
+    };
+}
+
+Vue.component('successai', window.adfoinSuccessaiComponent('successai', [], false));

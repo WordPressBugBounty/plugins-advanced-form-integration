@@ -99,10 +99,11 @@ class ADFOIN_Clio extends Advanced_Form_Integration_OAuth2 {
         );
 
         $instructions  = '<ol class="afi-instructions-list">';
-        $instructions .= '<li>' . sprintf( __( 'Go to %s and create a new application.', 'advanced-form-integration' ), '<a target="_blank" rel="noopener noreferrer" href="https://app.clio.com/settings/developer_applications">Clio Developer Applications</a>' ) . '</li>';
-        $instructions .= '<li>' . __( 'Paste the Redirect URI below into the application\'s Redirect URI field.', 'advanced-form-integration' ) . '</li>';
+        $instructions .= '<li>' . sprintf( __( 'Sign in to the %s with your Clio account and create a new application. Use the portal for the region your Clio account is in.', 'advanced-form-integration' ), '<a target="_blank" rel="noopener noreferrer" href="https://developers.clio.com/apps">Clio Developer Portal</a>' ) . '</li>';
+        $instructions .= '<li>' . __( 'Enter a name and your website URL, and paste the Redirect URI below into the Redirect URIs field.', 'advanced-form-integration' ) . '</li>';
         $instructions .= '<li><code class="afi-code-block">' . esc_html( $redirect_uri ) . '</code></li>';
-        $instructions .= '<li>' . __( 'Copy the Client ID and Client Secret into the Add Account form here, choose your region, then click Save & Authorize.', 'advanced-form-integration' ) . '</li>';
+        $instructions .= '<li>' . __( 'Under App Permissions, give Read/Write access to Contacts, Matters and Notes, and Read access to Users and Practice Areas (the matching groups may be named differently).', 'advanced-form-integration' ) . '</li>';
+        $instructions .= '<li>' . __( 'Copy the App Key (Client ID) and App Secret (Client Secret) into the Add Account form here, choose your region, then click Save & Authorize.', 'advanced-form-integration' ) . '</li>';
         $instructions .= '</ol>';
 
         $config = array(
@@ -147,7 +148,7 @@ class ADFOIN_Clio extends Advanced_Form_Integration_OAuth2 {
                     </td>
                 </tr>
                 <editable-field v-for="field in fields" v-bind:key="field.value" v-bind:field="field" v-bind:trigger="trigger" v-bind:action="action" v-bind:fielddata="fielddata"></editable-field>
-                <?php adfoin_pro_feature_notice( 'create_contact', 'Clio [PRO]', 'custom fields and tags' ); ?>
+                <?php adfoin_pro_feature_notice( 'create_contact', 'Clio [PRO]', 'Clio custom fields, attorneys and billable settings' ); ?>
             </table>
         </script>
         <?php
@@ -466,7 +467,7 @@ class ADFOIN_Clio extends Advanced_Form_Integration_OAuth2 {
         if ( in_array( $method, array( 'POST', 'PUT', 'PATCH' ), true ) ) {
             $args['body'] = wp_json_encode( $data );
         } elseif ( 'GET' === $method && ! empty( $data ) && is_array( $data ) ) {
-            $url = add_query_arg( $data, $url );
+            $url = add_query_arg( array_map( 'rawurlencode', array_map( 'strval', $data ) ), $url );
         }
 
         return $this->remote_request( $url, $args, $record );
@@ -488,20 +489,167 @@ class ADFOIN_Clio extends Advanced_Form_Integration_OAuth2 {
     }
 
     /**
-     * Search Contacts by email (Clio's `query` wildcard param), returning
-     * the first matching contact id, or '' when nothing matches.
-     * @link https://docs.developers.clio.com/api-reference/
+     * Contacts created by this request, keyed by account and lowercase
+     * email, so a second action on the same submission (e.g. Create Matter
+     * after Create Contact) reuses them.
      */
-    public function find_contact_by_email( $email, $record = array() ) {
-        if ( ! $email ) {
+    private static $created_contacts = array();
+
+    public function remember_contact( $email, $contact_id ) {
+        $email = strtolower( trim( (string) $email ) );
+        if ( '' !== $email && $contact_id ) {
+            self::$created_contacts[ $this->cred_id . '|' . $email ] = $contact_id;
+        }
+    }
+
+    /**
+     * Contact id whose email exactly matches $email, or ''.
+     *
+     * Clio's `query` search is fuzzy (names and emails), so results are
+     * checked for an exact match. It is also indexed with a delay: a contact
+     * created seconds ago is not found yet, so recently created contacts
+     * are checked as well.
+     */
+    public function find_contact_by_email( $email ) {
+        $email = strtolower( trim( (string) $email ) );
+        if ( '' === $email ) {
             return '';
         }
-        $response = $this->clio_request( 'contacts.json', 'GET', array( 'query' => $email ), $record );
-        if ( is_wp_error( $response ) ) {
+
+        $key = $this->cred_id . '|' . $email;
+        if ( isset( self::$created_contacts[ $key ] ) ) {
+            return self::$created_contacts[ $key ];
+        }
+
+        $id = $this->match_contact_email( array( 'query' => $email, 'limit' => 25 ), $email );
+
+        if ( ! $id ) {
+            $id = $this->match_contact_email( array(
+                'created_since' => gmdate( 'Y-m-d\TH:i:s\Z', time() - 30 * MINUTE_IN_SECONDS ),
+                'limit'         => 200,
+            ), $email );
+        }
+
+        return $id;
+    }
+
+    /**
+     * First contact in a contacts.json listing with exactly this email.
+     */
+    private function match_contact_email( $params, $email ) {
+        $params['fields'] = 'id,primary_email_address,email_addresses{address}';
+
+        $response = $this->clio_request( 'contacts.json', 'GET', $params );
+
+        if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
             return '';
         }
+
         $body = json_decode( wp_remote_retrieve_body( $response ), true );
-        return $body['data'][0]['id'] ?? '';
+
+        foreach ( (array) ( $body['data'] ?? array() ) as $contact ) {
+            $addresses = array( $contact['primary_email_address'] ?? '' );
+            foreach ( (array) ( $contact['email_addresses'] ?? array() ) as $address ) {
+                $addresses[] = $address['address'] ?? '';
+            }
+            foreach ( $addresses as $address ) {
+                if ( strtolower( trim( (string) $address ) ) === $email ) {
+                    return $contact['id'];
+                }
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Id of the Company contact named $name, created when missing. A Person
+     * can only be linked to a company by id.
+     */
+    public function find_or_create_company( $name, $record = array() ) {
+        $name = trim( (string) $name );
+        if ( '' === $name ) {
+            return '';
+        }
+
+        $response = $this->clio_request( 'contacts.json', 'GET', array(
+            'type'   => 'Company',
+            'query'  => $name,
+            'fields' => 'id,name',
+            'limit'  => 25,
+        ) );
+
+        if ( ! is_wp_error( $response ) && 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
+            $body = json_decode( wp_remote_retrieve_body( $response ), true );
+            foreach ( (array) ( $body['data'] ?? array() ) as $company ) {
+                if ( 0 === strcasecmp( trim( (string) ( $company['name'] ?? '' ) ), $name ) ) {
+                    return $company['id'];
+                }
+            }
+        }
+
+        $created = $this->clio_request( 'contacts.json?fields=id', 'POST', array( 'data' => array( 'type' => 'Company', 'name' => $name ) ), $record );
+
+        return adfoin_clio_response_id( $created );
+    }
+
+    /**
+     * Practice area id by name (case-insensitive), or ''.
+     */
+    public function find_practice_area_id( $name ) {
+        $name = trim( (string) $name );
+        if ( '' === $name ) {
+            return '';
+        }
+        if ( ctype_digit( $name ) ) {
+            return (int) $name;
+        }
+
+        $response = $this->clio_request( 'practice_areas.json', 'GET', array( 'fields' => 'id,name', 'limit' => 200 ) );
+
+        if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+            return '';
+        }
+
+        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        foreach ( (array) ( $body['data'] ?? array() ) as $area ) {
+            if ( 0 === strcasecmp( trim( (string) ( $area['name'] ?? '' ) ), $name ) ) {
+                return $area['id'];
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Clio user id by email, or ''. Used for responsible / originating
+     * attorneys.
+     */
+    public function find_user_id_by_email( $email ) {
+        $email = strtolower( trim( (string) $email ) );
+        if ( '' === $email ) {
+            return '';
+        }
+        if ( ctype_digit( $email ) ) {
+            return (int) $email;
+        }
+
+        $response = $this->clio_request( 'users.json', 'GET', array( 'fields' => 'id,email', 'limit' => 200 ) );
+
+        if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+            return '';
+        }
+
+        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+        foreach ( (array) ( $body['data'] ?? array() ) as $user ) {
+            if ( strtolower( trim( (string) ( $user['email'] ?? '' ) ) ) === $email ) {
+                return $user['id'];
+            }
+        }
+
+        return '';
     }
 }
 
@@ -513,126 +661,304 @@ function adfoin_get_clio_fields() {
 
     $task = isset( $_POST['task'] ) ? sanitize_text_field( wp_unslash( $_POST['task'] ) ) : 'create_contact';
 
-    if ( $task === 'create_matter' ) {
-        $fields = array(
-            array( 'key' => 'description', 'value' => 'Description',  'description' => '' ),
-            array( 'key' => 'client_email','value' => 'Client Email',  'description' => 'Looks up (or creates) the client contact and links this matter to them.' ),
-            array( 'key' => 'practiceArea','value' => 'Practice Area', 'description' => '' ),
-            array( 'key' => 'status',      'value' => 'Status',        'description' => 'Open / Pending / Closed' ),
-            array( 'key' => 'openDate',    'value' => 'Open Date',     'description' => 'YYYY-MM-DD' ),
-            array( 'key' => 'displayNumber','value' => 'Matter Number','description' => '' ),
-            array( 'key' => 'note',        'value' => 'Note',          'description' => '' ),
-        );
-    } else {
-        $fields = array(
-            array( 'key' => 'firstName', 'value' => 'First Name', 'description' => '' ),
-            array( 'key' => 'middleName','value' => 'Middle Name','description' => '' ),
-            array( 'key' => 'lastName',  'value' => 'Last Name',  'description' => '' ),
-            array( 'key' => 'email',     'value' => 'Email',      'description' => '' ),
-            array( 'key' => 'emailType', 'value' => 'Email Type', 'description' => 'Work / Home / Other' ),
-            array( 'key' => 'phone',     'value' => 'Phone',      'description' => '' ),
-            array( 'key' => 'phoneType', 'value' => 'Phone Type', 'description' => 'Work / Home / Mobile' ),
-            array( 'key' => 'type',      'value' => 'Type',       'description' => 'Person or Company' ),
-            array( 'key' => 'company',   'value' => 'Company',    'description' => '' ),
-            array( 'key' => 'jobTitle',  'value' => 'Job Title',  'description' => '' ),
-            array( 'key' => 'street',    'value' => 'Street',     'description' => '' ),
-            array( 'key' => 'city',      'value' => 'City',       'description' => '' ),
-            array( 'key' => 'province',  'value' => 'State / Province', 'description' => '' ),
-            array( 'key' => 'postal',    'value' => 'Postal / Zip', 'description' => '' ),
-            array( 'key' => 'country',   'value' => 'Country',    'description' => '' ),
-            array( 'key' => 'website',   'value' => 'Website',    'description' => '' ),
-            array( 'key' => 'note',      'value' => 'Note',       'description' => '' ),
-        );
-    }
-    wp_send_json_success( $fields );
+    wp_send_json_success( adfoin_clio_base_fields( $task ) );
 }
 
 /**
- * Build a Clio Contact payload from parsed field values. Shared with the
- * Pro tier so both stay in sync with the API's confirmed schema.
- * @link https://docs.developers.clio.com/api-reference/
+ * Field list shared by the free and Pro actions.
+ */
+function adfoin_clio_base_fields( $task ) {
+    if ( 'create_matter' === $task ) {
+        return array(
+            array( 'key' => 'description',     'value' => __( 'Matter Description', 'advanced-form-integration' ), 'required' => true, 'description' => '' ),
+            array( 'key' => 'client_email',    'value' => __( 'Client Email', 'advanced-form-integration' ), 'required' => true, 'description' => __( 'The matter is linked to the contact with this email. If none exists, a contact is created.', 'advanced-form-integration' ) ),
+            array( 'key' => 'client_first_name', 'value' => __( 'Client First Name', 'advanced-form-integration' ), 'description' => __( 'Used when a new client contact is created.', 'advanced-form-integration' ) ),
+            array( 'key' => 'client_last_name',  'value' => __( 'Client Last Name', 'advanced-form-integration' ), 'description' => __( 'Used when a new client contact is created.', 'advanced-form-integration' ) ),
+            array( 'key' => 'client_phone',    'value' => __( 'Client Phone', 'advanced-form-integration' ), 'description' => __( 'Used when a new client contact is created.', 'advanced-form-integration' ) ),
+            array( 'key' => 'practiceArea',    'value' => __( 'Practice Area', 'advanced-form-integration' ), 'description' => __( 'Name of an existing practice area in Clio.', 'advanced-form-integration' ) ),
+            array( 'key' => 'status',          'value' => __( 'Status', 'advanced-form-integration' ), 'description' => __( 'Open, Pending or Closed. Default: Open.', 'advanced-form-integration' ) ),
+            array( 'key' => 'openDate',        'value' => __( 'Open Date', 'advanced-form-integration' ), 'description' => 'YYYY-MM-DD' ),
+            array( 'key' => 'clientReference', 'value' => __( 'Client Reference', 'advanced-form-integration' ), 'description' => '' ),
+            array( 'key' => 'location',        'value' => __( 'Location', 'advanced-form-integration' ), 'description' => '' ),
+            array( 'key' => 'note',            'value' => __( 'Note', 'advanced-form-integration' ), 'description' => __( 'Added to the matter as a note.', 'advanced-form-integration' ) ),
+        );
+    }
+
+    return array(
+        array( 'key' => 'firstName',  'value' => __( 'First Name', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'middleName', 'value' => __( 'Middle Name', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'lastName',   'value' => __( 'Last Name', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'email',      'value' => __( 'Email', 'advanced-form-integration' ), 'description' => __( 'An existing contact with this email is updated instead of creating a duplicate.', 'advanced-form-integration' ) ),
+        array( 'key' => 'emailType',  'value' => __( 'Email Type', 'advanced-form-integration' ), 'description' => 'Work, Home or Other' ),
+        array( 'key' => 'phone',      'value' => __( 'Phone', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'phoneType',  'value' => __( 'Phone Type', 'advanced-form-integration' ), 'description' => 'Work, Home, Mobile, Fax or Other' ),
+        array( 'key' => 'type',       'value' => __( 'Contact Type', 'advanced-form-integration' ), 'description' => __( 'Person or Company. Default: Person.', 'advanced-form-integration' ) ),
+        array( 'key' => 'company',    'value' => __( 'Company', 'advanced-form-integration' ), 'description' => __( 'For a Person, links (or creates) a Company contact with this name. For a Company, it is the company name.', 'advanced-form-integration' ) ),
+        array( 'key' => 'jobTitle',   'value' => __( 'Job Title', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'street',     'value' => __( 'Street', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'city',       'value' => __( 'City', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'province',   'value' => __( 'State / Province', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'postal',     'value' => __( 'Postal / Zip', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'country',    'value' => __( 'Country', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'website',    'value' => __( 'Website', 'advanced-form-integration' ), 'description' => '' ),
+        array( 'key' => 'note',       'value' => __( 'Note', 'advanced-form-integration' ), 'description' => __( 'Added to the contact as a note.', 'advanced-form-integration' ) ),
+    );
+}
+
+/**
+ * Id from a Clio create/update response, or ''.
+ */
+function adfoin_clio_response_id( $response ) {
+    if ( is_wp_error( $response ) ) {
+        return '';
+    }
+    $code = (int) wp_remote_retrieve_response_code( $response );
+    if ( $code < 200 || $code >= 300 ) {
+        return '';
+    }
+    $body = json_decode( wp_remote_retrieve_body( $response ), true );
+    return $body['data']['id'] ?? '';
+}
+
+/**
+ * Clio only accepts fixed labels for emails, phones, websites and
+ * addresses ("name must be one of Work, Home, or Other"); anything else
+ * would reject the whole contact, so unknown values fall back to $default.
+ */
+function adfoin_clio_label( $value, $allowed, $default = 'Work' ) {
+    $value = trim( (string) $value );
+    foreach ( $allowed as $label ) {
+        if ( 0 === strcasecmp( $value, $label ) ) {
+            return $label;
+        }
+    }
+    return $default;
+}
+
+/**
+ * Build a Clio Contact payload from parsed field values. Company linking
+ * (which needs an API lookup) is done in adfoin_clio_save_contact().
+ *
+ * Clio rejects a Person without a first or last name, and a Person with a
+ * `name`; a Company needs `name`.
  */
 function adfoin_clio_build_contact_payload( $fields ) {
-    $contact = array(
-        'type'        => ! empty( $fields['type'] ) ? $fields['type'] : 'Person',
-        'first_name'  => isset( $fields['firstName'] ) ? $fields['firstName'] : '',
-        'middle_name' => isset( $fields['middleName'] ) ? $fields['middleName'] : '',
-        'last_name'   => isset( $fields['lastName'] ) ? $fields['lastName'] : '',
-    );
-    if ( ! empty( $fields['company'] ) )  $contact['name']  = $fields['company'];
-    if ( ! empty( $fields['jobTitle'] ) ) $contact['title'] = $fields['jobTitle'];
-    if ( ! empty( $fields['email'] ) ) {
+    $is_company = 0 === strcasecmp( trim( (string) ( $fields['type'] ?? '' ) ), 'Company' );
+    $first      = trim( (string) ( $fields['firstName'] ?? '' ) );
+    $last       = trim( (string) ( $fields['lastName'] ?? '' ) );
+    $email      = trim( (string) ( $fields['email'] ?? '' ) );
+
+    if ( $is_company ) {
+        $name = trim( (string) ( $fields['company'] ?? '' ) );
+        if ( '' === $name ) {
+            $name = trim( $first . ' ' . $last );
+        }
+        if ( '' === $name ) {
+            $name = $email;
+        }
+        $contact = array(
+            'type' => 'Company',
+            'name' => $name,
+        );
+    } else {
+        if ( '' === $first && '' === $last ) {
+            // Clio requires a first or last name; use the email's local part.
+            $last = $email ? strstr( $email, '@', true ) : '';
+        }
+        $contact = array(
+            'type'        => 'Person',
+            'first_name'  => $first,
+            'middle_name' => trim( (string) ( $fields['middleName'] ?? '' ) ),
+            'last_name'   => $last,
+        );
+        if ( ! empty( $fields['jobTitle'] ) ) {
+            $contact['title'] = $fields['jobTitle'];
+        }
+    }
+
+    if ( '' !== $email ) {
         $contact['email_addresses'] = array( array(
-            'address'       => $fields['email'],
-            'name'          => ! empty( $fields['emailType'] ) ? $fields['emailType'] : 'Work',
+            'address'       => $email,
+            'name'          => adfoin_clio_label( $fields['emailType'] ?? '', array( 'Work', 'Home', 'Other' ) ),
             'default_email' => true,
         ) );
     }
     if ( ! empty( $fields['phone'] ) ) {
         $contact['phone_numbers'] = array( array(
             'number'         => $fields['phone'],
-            'name'           => ! empty( $fields['phoneType'] ) ? $fields['phoneType'] : 'Work',
+            'name'           => adfoin_clio_label( $fields['phoneType'] ?? '', array( 'Work', 'Home', 'Mobile', 'Fax', 'Pager', 'Skype', 'Other' ) ),
             'default_number' => true,
         ) );
     }
     if ( ! empty( $fields['website'] ) ) {
-        $contact['web_sites'] = array( array( 'address' => $fields['website'], 'name' => 'Work' ) );
+        $contact['web_sites'] = array( array( 'address' => $fields['website'], 'name' => 'Work', 'default_web_site' => true ) );
     }
+
     $address = array();
     foreach ( array( 'street' => 'street', 'city' => 'city', 'province' => 'province', 'postal' => 'postal_code', 'country' => 'country' ) as $local => $remote ) {
-        if ( ! empty( $fields[ $local ] ) ) $address[ $remote ] = $fields[ $local ];
+        if ( ! empty( $fields[ $local ] ) ) {
+            $address[ $remote ] = $fields[ $local ];
+        }
     }
     if ( $address ) {
-        $address['name'] = 'Work';
+        $address['name']     = 'Work';
+        $address['primary']  = true;
         $contact['addresses'] = array( $address );
     }
-    return array_filter( $contact );
-}
 
-function adfoin_clio_create_contact( $fields, $record, $cred_id ) {
-    $clio = ADFOIN_Clio::get_instance();
-    if ( ! $clio->set_credentials( $cred_id ) ) {
-        return;
-    }
-    $contact = adfoin_clio_build_contact_payload( $fields );
-    return $clio->clio_request( 'contacts.json', 'POST', array( 'data' => $contact ), $record );
+    return array_filter( $contact, function ( $value ) {
+        return '' !== $value && null !== $value && array() !== $value;
+    } );
 }
 
 /**
- * Matters require a `client` relationship — find (or create) the Contact by
- * email first, then link it. Previously this field was collected in the UI
- * ("Client Email — used to look up the client contact") but never actually
- * used, so every Matter was created unlinked from any client.
+ * Create a contact, or update the existing one with the same email.
+ * On update only names, title and company are changed: Clio would add the
+ * email, phone, website and address again as extra entries.
+ *
+ * @param ADFOIN_Clio $clio
+ * @param array       $fields Parsed field values.
+ * @param array       $record Integration record (for logging).
+ * @param array       $extra  Extra contact attributes (Pro: custom fields).
+ * @return string|int Contact id, or '' on failure.
  */
-function adfoin_clio_create_matter( $fields, $record, $cred_id ) {
-    $clio = ADFOIN_Clio::get_instance();
-    if ( ! $clio->set_credentials( $cred_id ) ) {
-        return;
+function adfoin_clio_save_contact( $clio, $fields, $record, $extra = array() ) {
+    $contact = adfoin_clio_build_contact_payload( $fields );
+
+    if ( 'Person' === $contact['type'] && ! empty( $fields['company'] ) ) {
+        $company_id = $clio->find_or_create_company( $fields['company'], $record );
+        if ( $company_id ) {
+            $contact['company'] = array( 'id' => $company_id );
+        }
     }
 
-    $matter = array();
-    if ( ! empty( $fields['description'] ) )   $matter['description']    = $fields['description'];
-    if ( ! empty( $fields['displayNumber'] ) ) $matter['display_number'] = $fields['displayNumber'];
-    if ( ! empty( $fields['status'] ) )        $matter['status']         = strtolower( $fields['status'] );
-    if ( ! empty( $fields['openDate'] ) )      $matter['open_date']      = $fields['openDate'];
-    if ( ! empty( $fields['practiceArea'] ) )  $matter['practice_area']  = array( 'name' => $fields['practiceArea'] );
-    if ( ! empty( $fields['note'] ) )          $matter['notes']          = $fields['note'];
+    $contact     = array_merge( $contact, $extra );
+    $existing_id = ! empty( $fields['email'] ) ? $clio->find_contact_by_email( $fields['email'] ) : '';
 
-    if ( ! empty( $fields['client_email'] ) ) {
-        $client_id = $clio->find_contact_by_email( $fields['client_email'], $record );
-        if ( ! $client_id ) {
-            $created = adfoin_clio_create_contact( array( 'email' => $fields['client_email'] ), $record, $cred_id );
-            if ( ! is_wp_error( $created ) ) {
-                $body      = json_decode( wp_remote_retrieve_body( $created ), true );
-                $client_id = $body['data']['id'] ?? '';
+    if ( $existing_id ) {
+        unset( $contact['email_addresses'], $contact['phone_numbers'], $contact['web_sites'], $contact['addresses'], $contact['type'] );
+
+        // Only overwrite names that were actually submitted, never the
+        // fallbacks built for new contacts.
+        foreach ( array( 'firstName' => 'first_name', 'middleName' => 'middle_name', 'lastName' => 'last_name' ) as $local => $remote ) {
+            if ( empty( $fields[ $local ] ) ) {
+                unset( $contact[ $remote ] );
             }
         }
-        if ( $client_id ) {
-            $matter['client'] = array( 'id' => $client_id );
+        if ( empty( $fields['company'] ) ) {
+            unset( $contact['name'] );
+        }
+
+        if ( ! $contact ) {
+            $contact_id = $existing_id;
+            if ( ! empty( $fields['note'] ) ) {
+                adfoin_clio_add_note( $clio, 'Contact', $contact_id, $fields['note'], $record );
+            }
+            return $contact_id;
+        }
+
+        $response   = $clio->clio_request( 'contacts/' . rawurlencode( $existing_id ) . '.json?fields=id', 'PATCH', array( 'data' => $contact ), $record );
+        $contact_id = adfoin_clio_response_id( $response ) ? $existing_id : '';
+    } else {
+        $response   = $clio->clio_request( 'contacts.json?fields=id', 'POST', array( 'data' => $contact ), $record );
+        $contact_id = adfoin_clio_response_id( $response );
+
+        if ( $contact_id && ! empty( $fields['email'] ) && method_exists( $clio, 'remember_contact' ) ) {
+            $clio->remember_contact( $fields['email'], $contact_id );
         }
     }
 
-    return $clio->clio_request( 'matters.json', 'POST', array( 'data' => $matter ), $record );
+    if ( $contact_id && ! empty( $fields['note'] ) ) {
+        adfoin_clio_add_note( $clio, 'Contact', $contact_id, $fields['note'], $record );
+    }
+
+    return $contact_id;
+}
+
+/**
+ * Attach a note to a contact or matter. Clio keeps notes as separate
+ * records, not as a field on the contact or matter.
+ */
+function adfoin_clio_add_note( $clio, $type, $id, $detail, $record ) {
+    $data = array(
+        'type'    => $type,
+        'subject' => __( 'Form submission', 'advanced-form-integration' ),
+        'detail'  => (string) $detail,
+    );
+    $data[ 'Matter' === $type ? 'matter' : 'contact' ] = array( 'id' => $id );
+
+    return $clio->clio_request( 'notes.json?fields=id', 'POST', array( 'data' => $data ), $record );
+}
+
+/**
+ * Create a matter linked to the client found (or created) by email.
+ * Clio requires a client and a description.
+ *
+ * @param array $extra Extra matter attributes (Pro: attorneys, billable,
+ *                     custom fields).
+ * @return string|int Matter id, or ''.
+ */
+function adfoin_clio_save_matter( $clio, $fields, $record, $extra = array() ) {
+    $client_email = trim( (string) ( $fields['client_email'] ?? '' ) );
+    $client_id    = $client_email ? $clio->find_contact_by_email( $client_email ) : '';
+
+    if ( ! $client_id && $client_email ) {
+        $client_id = adfoin_clio_save_contact( $clio, array(
+            'email'     => $client_email,
+            'firstName' => $fields['client_first_name'] ?? '',
+            'lastName'  => $fields['client_last_name'] ?? '',
+            'phone'     => $fields['client_phone'] ?? '',
+        ), $record );
+    }
+
+    if ( ! $client_id ) {
+        adfoin_log_skipped_action( $record, 'Clio', __( 'Matter not created: Clio requires a client. Map Client Email to a form field.', 'advanced-form-integration' ) );
+        return '';
+    }
+
+    $matter = array(
+        'client'      => array( 'id' => $client_id ),
+        'description' => ! empty( $fields['description'] ) ? $fields['description'] : __( 'Website inquiry', 'advanced-form-integration' ),
+        'status'      => adfoin_clio_label( $fields['status'] ?? '', array( 'Open', 'Pending', 'Closed' ), 'Open' ),
+    );
+
+    if ( ! empty( $fields['openDate'] ) )        $matter['open_date']        = $fields['openDate'];
+    if ( ! empty( $fields['clientReference'] ) ) $matter['client_reference'] = $fields['clientReference'];
+    if ( ! empty( $fields['location'] ) )        $matter['location']         = $fields['location'];
+
+    if ( ! empty( $fields['practiceArea'] ) ) {
+        $area_id = $clio->find_practice_area_id( $fields['practiceArea'] );
+        if ( $area_id ) {
+            $matter['practice_area'] = array( 'id' => $area_id );
+        }
+    }
+
+    $matter    = array_merge( $matter, $extra );
+    $response  = $clio->clio_request( 'matters.json?fields=id,display_number', 'POST', array( 'data' => $matter ), $record );
+    $matter_id = adfoin_clio_response_id( $response );
+
+    if ( $matter_id && ! empty( $fields['note'] ) ) {
+        adfoin_clio_add_note( $clio, 'Matter', $matter_id, $fields['note'], $record );
+    }
+
+    return $matter_id;
+}
+
+/**
+ * Parse the mapped field templates against the submission.
+ */
+function adfoin_clio_parse_fields( $data, $posted_data ) {
+    $fields = array();
+    foreach ( $data as $key => $value ) {
+        if ( in_array( $key, array( 'credId' ), true ) || is_array( $value ) ) {
+            continue;
+        }
+        $parsed = adfoin_get_parsed_values( $value, $posted_data );
+        if ( '' !== $parsed && null !== $parsed ) {
+            $fields[ $key ] = is_string( $parsed ) ? trim( $parsed ) : $parsed;
+        }
+    }
+    return $fields;
 }
 
 add_action( 'adfoin_clio_job_queue', 'adfoin_clio_job_queue', 10, 1 );
@@ -642,20 +968,27 @@ function adfoin_clio_job_queue( $data ) {
 
 function adfoin_clio_send_data( $record, $posted_data ) {
     $record_data = json_decode( $record['data'], true );
-    if ( isset( $record_data['action_data']['cl'] ) && adfoin_check_conditional_logic( $record_data['action_data']['cl'], $posted_data ) ) return;
-    $data    = isset( $record_data['field_data'] ) ? $record_data['field_data'] : $record_data;
-    $cred_id = isset( $data['credId'] ) ? $data['credId'] : ( isset( $record['cred_id'] ) ? $record['cred_id'] : '' );
-
-    if ( ! $cred_id ) return;
-
-    $fields = array();
-    foreach ( $data as $k => $v ) {
-        $parsed = adfoin_get_parsed_values( $v, $posted_data );
-        if ( $parsed !== '' && $parsed !== null ) $fields[ $k ] = $parsed;
+    if ( isset( $record_data['action_data']['cl'] ) && adfoin_check_conditional_logic( $record_data['action_data']['cl'], $posted_data ) ) {
+        return;
     }
-    if ( $record['task'] === 'create_contact' ) {
-        adfoin_clio_create_contact( $fields, $record, $cred_id );
-    } elseif ( $record['task'] === 'create_matter' ) {
-        adfoin_clio_create_matter( $fields, $record, $cred_id );
+
+    $data    = isset( $record_data['field_data'] ) ? $record_data['field_data'] : array();
+    $cred_id = $data['credId'] ?? '';
+    $clio    = ADFOIN_Clio::get_instance();
+
+    if ( ! $cred_id || ! $clio->set_credentials( $cred_id ) ) {
+        return;
+    }
+
+    $fields = adfoin_clio_parse_fields( $data, $posted_data );
+
+    if ( 'create_contact' === $record['task'] ) {
+        if ( empty( $fields['email'] ) && empty( $fields['firstName'] ) && empty( $fields['lastName'] ) && empty( $fields['company'] ) ) {
+            adfoin_log_skipped_action( $record, 'Clio', __( 'Contact not created: no name, company or email was submitted.', 'advanced-form-integration' ) );
+            return;
+        }
+        adfoin_clio_save_contact( $clio, $fields, $record );
+    } elseif ( 'create_matter' === $record['task'] ) {
+        adfoin_clio_save_matter( $clio, $fields, $record );
     }
 }

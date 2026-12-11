@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.1
-Stable tag: 2.12.2
+Stable tag: 2.13.1
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -121,7 +121,7 @@ AFI can send your data to any of these 300+ destinations.
 
 **Insurance:** EZLynx
 
-**Email marketing and automation:** Mailchimp, ActiveCampaign, Brevo, Constant Contact, AWeber, GetResponse, Klaviyo, Kit, MailerLite, MailerLite Classic, Omnisend, Drip, Encharge, EngageBay, Mautic, Ortto, Customer.io, Braze, Attentive, Autopilot, Benchmark Email, BombBomb, Acelle Mail, Acumbamail, Audienceful, beehiiv, Cakemail, Campaigner, Campaign Monitor, Campayn, CleverReach, Copernica, Curated, DirectIQ, Doppler, EasySendy, Elastic Email, Emailchef, EmailFig, Emailit, EmailOctopus, Enormail, Flodesk, iContact, Instantly, Keila, Laposta, lemlist, Loops, MailBluster, Mailcoach, Maileon, Mailercloud, Mailify, Mailjet, Mail Mint, Mailmodo, MailPoet, Mailrelay, Mailster, MailUp, MailWizz, Moosend, Newsletter, Pabbly Email Marketing, Rapidmail, Resend, Robly, Saleshandy, Sales.Rocks, Sarbacane, Selzy, Sender, SendFox, Sendlane, SendPulse, SendX, Sendy, Smartlead.ai, SmartrMail, Snov.io, System.io, Vertical Response, Woodpecker.co, Zoho Campaigns, Zoho Marketing Automation, Iterable, MailerSend, Maropost, SendGrid, Vision6, Adobe Campaign / Journey Optimizer, Kartra, Marketo, Pardot (Account Engagement), Salesforce Marketing Cloud, Courrielleur, Emma, Listmonk, Mailgun Transactional, MailingBoss, Mumara, Sendinblue (legacy Brevo)
+**Email marketing and automation:** Mailchimp, ActiveCampaign, Brevo, Constant Contact, AWeber, GetResponse, Klaviyo, Kit, MailerLite, MailerLite Classic, Omnisend, Drip, Encharge, EngageBay, Mautic, Ortto, Customer.io, Braze, Attentive, Autopilot, Benchmark Email, BombBomb, Acelle Mail, Acumbamail, Audienceful, beehiiv, Cakemail, Campaigner, Campaign Monitor, Campayn, CleverReach, Copernica, Curated, DirectIQ, Doppler, EasySendy, Elastic Email, Emailchef, EmailFig, Emailit, EmailOctopus, Enormail, Flodesk, iContact, Instantly, Keila, Laposta, lemlist, Loops, MailBluster, Mailcoach, Maileon, Mailercloud, Mailify, Mailjet, Mail Mint, Mailmodo, MailPoet, Mailrelay, Mailster, MailUp, MailWizz, Moosend, Newsletter, Pabbly Email Marketing, Positive User (User.com), Rapidmail, Resend, Robly, Saleshandy, Sales.Rocks, Sarbacane, Selzy, Sender, SendFox, Sendlane, SendPulse, SendX, Sendy, Smartlead.ai, SmartrMail, Snov.io, System.io, Vertical Response, Woodpecker.co, Zoho Campaigns, Zoho Marketing Automation, Iterable, MailerSend, Maropost, SendGrid, Vision6, Adobe Campaign / Journey Optimizer, Kartra, Marketo, Pardot (Account Engagement), Salesforce Marketing Cloud, Courrielleur, Emma, Listmonk, Mailgun Transactional, MailingBoss, Mumara, Sendinblue (legacy Brevo)
 
 **Spreadsheets and databases:** Google Sheets, Airtable, Smartsheet, Zoho Sheet, Zoho Creator, Knack, Quickbase, Ragic, Microsoft Dataverse, Kintone, Notion, Softr
 
@@ -227,6 +227,20 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.1 [2026-12-11] =
+
+* [Fixed] **Paid Memberships Pro** - The Email field ({{user_email}}) now carries the member's email address on all membership triggers, so actions like Flodesk no longer fail with a 400 error. The "membership cancelled" trigger now reports the cancelled level.
+* [Fixed] **Flodesk** - Submissions without a valid email are skipped with a clear log message instead of being rejected by Flodesk, and adding a subscriber to a segment works with any email address.
+
+= 2.13.0 [2026-12-10] =
+
+* [New] **Positive User (User.com)** - Add or update contacts and add them to a list. Positive User is the new platform from the Sarbacane team; the existing Sarbacane integration keeps working.
+* [New] **Maileon** - Add or update contacts, with support for the existing-contact update setting and all standard contact fields.
+* [Fixed] **Success.ai** - Updated to the current Success.ai API, so leads reach the selected campaign again. Campaigns are now picked from a dropdown, and location can be mapped.
+* [Improved] **Clio** - Existing contacts are found by email and updated instead of duplicated, companies are linked to people, matters are linked to the client with a practice area, and form details can be saved as a note.
+* [Improved] **Salesmate** - Works with Salesmate's current access-token authentication, first name is optional, and job title, mobile and website can be mapped.
+* [Fixed] **Gutenverse Form** - Field values from Gutenverse Form 3.x are captured correctly.
 
 = 2.12.1 [2026-11-28] =
 
