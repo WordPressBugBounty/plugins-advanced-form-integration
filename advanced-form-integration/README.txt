@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.1
-Stable tag: 2.13.1
+Stable tag: 2.13.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,16 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.2 [2026-12-12] =
+
+* [Security] **Actions that change WordPress data** - A form submission can now only act on an existing account when it belongs to the logged-in user who submitted the form. Applies to Paid Memberships Pro, GamiPress, myCred, BuddyPress, SureMembers, LifterLMS, LearnDash, Tutor LMS, MasterStudy LMS, Sensei LMS, Academy LMS, SliceWP and WordPress "Update User Role". These actions now run immediately instead of through the background queue. Thanks to Trash for responsibly reporting these issues.
+* [Security] **WooCommerce** - "Mark Paid" and paid order statuses only apply to visitor submissions when the new "This form collects the payment itself" option is enabled. Prices, totals and discounts sent from the form are ignored, and a customer ID sent from the form must belong to the logged-in user. Logged-in shop managers are not affected.
+* [Security] **The Events Calendar** - Updating or deleting an event requires permission to edit or delete that event, and an author taken from the form must be the logged-in user.
+* [Security] **Gravity Forms** - Updating an entry or adding a note requires owning the entry or permission to edit entries.
+* [Security] **bbPress** - An author taken from the form must be the logged-in user, so visitors can no longer post as another member.
+* [Improved] **SliceWP** - New affiliates are created as Pending by default (Active can be chosen in the integration settings), and users who are already affiliates are not added again.
+* [Improved] **Academy LMS** - The course must be chosen in the integration settings, duplicate enrolments are prevented, an empty username no longer fails, and every enroll/unenroll is logged.
 
 = 2.13.1 [2026-12-11] =
 
@@ -627,3 +637,8 @@ Major modernization release. Every existing integration keeps working unchanged 
 * [Fixed] Log page CodeMirror no longer throws "unrecognized expression: ##" on newer jQuery versions.
 * [Fixed] Editing a deleted integration id (`?action=edit&id=999999`) renders a clear "not found" notice instead of a PHP warning.
 * [Fixed] The single-row Duplicate handler no longer shows a misleading "duplicated" success notice when the underlying INSERT fails.
+
+== Upgrade Notice ==
+
+= 2.13.2 =
+Security release. If a WooCommerce "Create Order" integration uses "Mark Paid" on a form that takes payment, enable "This form collects the payment itself" in that integration after updating, otherwise orders will stay unpaid.

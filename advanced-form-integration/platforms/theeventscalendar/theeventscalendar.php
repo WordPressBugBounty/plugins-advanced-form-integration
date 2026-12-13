@@ -101,13 +101,13 @@ function adfoin_theeventscalendar_send_data( $record, $posted_data ) {
 
     switch ( $task ) {
         case 'create_event':
-            adfoin_theeventscalendar_action_create_event( $record, $parsed );
+            adfoin_theeventscalendar_action_create_event( $record, $parsed, $field_data );
             break;
         case 'update_event':
-            adfoin_theeventscalendar_action_update_event( $record, $parsed );
+            adfoin_theeventscalendar_action_update_event( $record, $parsed, $field_data );
             break;
         case 'delete_event':
-            adfoin_theeventscalendar_action_delete_event( $record, $parsed );
+            adfoin_theeventscalendar_action_delete_event( $record, $parsed, $field_data );
             break;
         default:
             adfoin_theeventscalendar_action_log(
@@ -120,7 +120,7 @@ function adfoin_theeventscalendar_send_data( $record, $posted_data ) {
     }
 }
 
-function adfoin_theeventscalendar_action_create_event( $record, $parsed ) {
+function adfoin_theeventscalendar_action_create_event( $record, $parsed, $field_data = array() ) {
     $title = isset( $parsed['title'] ) ? sanitize_text_field( $parsed['title'] ) : '';
 
     if ( '' === $title ) {
@@ -136,6 +136,16 @@ function adfoin_theeventscalendar_action_create_event( $record, $parsed ) {
     $author_id = isset( $parsed['author_id'] ) && '' !== $parsed['author_id'] ? absint( $parsed['author_id'] ) : get_current_user_id();
     if ( $author_id && ! get_user_by( 'id', $author_id ) ) {
         $author_id = get_current_user_id();
+    }
+
+    if ( ! adfoin_theeventscalendar_may_use_author( $author_id, $field_data, $record, $parsed ) ) {
+        adfoin_theeventscalendar_action_log(
+            $record,
+            __( 'Event not created: the Author ID comes from the form and is not the logged-in user who submitted it.', 'advanced-form-integration' ),
+            array( 'author_id' => $author_id ),
+            false
+        );
+        return;
     }
 
     $postarr = array(
@@ -178,7 +188,7 @@ function adfoin_theeventscalendar_action_create_event( $record, $parsed ) {
     );
 }
 
-function adfoin_theeventscalendar_action_update_event( $record, $parsed ) {
+function adfoin_theeventscalendar_action_update_event( $record, $parsed, $field_data = array() ) {
     $event_id = isset( $parsed['event_id'] ) ? absint( $parsed['event_id'] ) : 0;
 
     if ( ! $event_id || 'tribe_events' !== get_post_type( $event_id ) ) {
@@ -186,6 +196,17 @@ function adfoin_theeventscalendar_action_update_event( $record, $parsed ) {
             $record,
             __( 'Valid event ID is required for update.', 'advanced-form-integration' ),
             $parsed,
+            false
+        );
+        return;
+    }
+
+    // SECURITY: only a logged-in user who may edit this event can update it.
+    if ( ! adfoin_may_change_existing_record( current_user_can( 'edit_post', $event_id ), 'theeventscalendar', $event_id, $record, $parsed ) ) {
+        adfoin_theeventscalendar_action_log(
+            $record,
+            __( 'Event not updated: the logged-in user who submitted the form is not allowed to edit this event.', 'advanced-form-integration' ),
+            array( 'event_id' => $event_id ),
             false
         );
         return;
@@ -210,6 +231,16 @@ function adfoin_theeventscalendar_action_update_event( $record, $parsed ) {
     if ( isset( $parsed['author_id'] ) && '' !== $parsed['author_id'] ) {
         $author_id = absint( $parsed['author_id'] );
         if ( $author_id && get_user_by( 'id', $author_id ) ) {
+            if ( ! adfoin_theeventscalendar_may_use_author( $author_id, $field_data, $record, $parsed ) ) {
+                adfoin_theeventscalendar_action_log(
+                    $record,
+                    __( 'Event not updated: the Author ID comes from the form and is not the logged-in user who submitted it.', 'advanced-form-integration' ),
+                    array( 'event_id' => $event_id, 'author_id' => $author_id ),
+                    false
+                );
+                return;
+            }
+
             $update['post_author'] = $author_id;
         }
     }
@@ -244,7 +275,7 @@ function adfoin_theeventscalendar_action_update_event( $record, $parsed ) {
     );
 }
 
-function adfoin_theeventscalendar_action_delete_event( $record, $parsed ) {
+function adfoin_theeventscalendar_action_delete_event( $record, $parsed, $field_data = array() ) {
     $event_id = isset( $parsed['event_id'] ) ? absint( $parsed['event_id'] ) : 0;
 
     if ( ! $event_id || 'tribe_events' !== get_post_type( $event_id ) ) {
@@ -252,6 +283,17 @@ function adfoin_theeventscalendar_action_delete_event( $record, $parsed ) {
             $record,
             __( 'Valid event ID is required for deletion.', 'advanced-form-integration' ),
             $parsed,
+            false
+        );
+        return;
+    }
+
+    // SECURITY: only a logged-in user who may delete this event can delete it.
+    if ( ! adfoin_may_change_existing_record( current_user_can( 'delete_post', $event_id ), 'theeventscalendar', $event_id, $record, $parsed ) ) {
+        adfoin_theeventscalendar_action_log(
+            $record,
+            __( 'Event not deleted: the logged-in user who submitted the form is not allowed to delete this event.', 'advanced-form-integration' ),
+            array( 'event_id' => $event_id ),
             false
         );
         return;
@@ -267,6 +309,24 @@ function adfoin_theeventscalendar_action_delete_event( $record, $parsed ) {
         ),
         true
     );
+}
+
+/**
+ * An Author ID typed into the action settings by the admin is always allowed.
+ * One taken from the form (a {{tag}}) must be the logged-in submitter, or
+ * a logged-in user who can edit other people's events.
+ */
+function adfoin_theeventscalendar_may_use_author( $author_id, $field_data, $record, $parsed ) {
+    $author_id = absint( $author_id );
+
+    if ( ! $author_id || ! adfoin_field_is_form_controlled( $field_data, 'author_id' ) || get_current_user_id() === $author_id ) {
+        return true;
+    }
+
+    $post_type = get_post_type_object( 'tribe_events' );
+    $can       = $post_type && isset( $post_type->cap->edit_others_posts ) ? current_user_can( $post_type->cap->edit_others_posts ) : current_user_can( 'edit_others_posts' );
+
+    return (bool) apply_filters( 'adfoin_theeventscalendar_allow_author', $can, $author_id, $record, $parsed );
 }
 
 function adfoin_theeventscalendar_sync_event_meta( $event_id, $parsed, $is_create = true ) {

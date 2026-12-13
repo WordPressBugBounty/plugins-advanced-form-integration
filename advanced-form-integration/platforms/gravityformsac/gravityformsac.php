@@ -78,7 +78,7 @@ function adfoin_get_gravityformsac_fields_ajax() {
 
     // Common metadata fields shared across create_entry / update_entry / add_note.
     if ( 'update_entry' === $task || 'add_note' === $task ) {
-        $fields[] = array( 'key' => 'entryId', 'value' => 'Entry ID', 'description' => 'Entry ID to locate the Gravity Forms submission.', 'required' => true );
+        $fields[] = array( 'key' => 'entryId', 'value' => 'Entry ID', 'description' => 'Entry ID to locate the Gravity Forms submission. It must belong to the logged-in user who submits the form (or the user must be able to edit entries).', 'required' => true );
     }
 
     if ( 'create_entry' === $task || 'update_entry' === $task || 'add_note' === $task ) {
@@ -230,11 +230,19 @@ function adfoin_gravityformsac_action_update_entry( $record, $parsed ) {
         return;
     }
 
+    // SECURITY: only the logged-in user who created the entry, or a user who
+    // can edit Gravity Forms entries, may update it.
+    if ( ! adfoin_gravityformsac_may_change_entry( $entry, 'gravityforms_edit_entries', $record, $parsed ) ) {
+        adfoin_gravityformsac_action_log( $record, __( 'Entry not updated: it does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id ), false );
+        return;
+    }
+
     $form_id = isset( $entry['form_id'] ) ? absint( $entry['form_id'] ) : 0;
 
-    if ( isset( $parsed['formId'] ) && '' !== $parsed['formId'] ) {
-        $form_id          = absint( $parsed['formId'] );
-        $entry['form_id'] = $form_id;
+    if ( isset( $parsed['formId'] ) && '' !== $parsed['formId'] && absint( $parsed['formId'] ) !== $form_id ) {
+        // Only entries of the form selected in the action settings are updated.
+        adfoin_gravityformsac_action_log( $record, __( 'Entry not updated: it belongs to a different form than the one selected in this integration.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id, 'entry_form_id' => $form_id ), false );
+        return;
     }
 
     $entry = adfoin_gravityformsac_prepare_entry_payload( $form_id, $parsed, $entry, true );
@@ -261,6 +269,18 @@ function adfoin_gravityformsac_action_update_entry( $record, $parsed ) {
     );
 }
 
+/**
+ * Whether the current submission may change an existing entry: the logged-in
+ * user created it, or holds the given Gravity Forms capability.
+ */
+function adfoin_gravityformsac_may_change_entry( $entry, $capability, $record, $parsed ) {
+    $user_id  = get_current_user_id();
+    $owner_id = isset( $entry['created_by'] ) ? absint( $entry['created_by'] ) : 0;
+    $allowed  = $user_id > 0 && ( $owner_id === $user_id || current_user_can( $capability ) );
+
+    return adfoin_may_change_existing_record( $allowed, 'gravityformsac', isset( $entry['id'] ) ? $entry['id'] : 0, $record, $parsed );
+}
+
 function adfoin_gravityformsac_action_add_note( $record, $parsed ) {
     $entry_id = isset( $parsed['entryId'] ) ? absint( $parsed['entryId'] ) : 0;
     $note     = isset( $parsed['entryNote'] ) ? $parsed['entryNote'] : '';
@@ -279,6 +299,11 @@ function adfoin_gravityformsac_action_add_note( $record, $parsed ) {
 
     if ( is_wp_error( $entry ) ) {
         adfoin_gravityformsac_action_log( $record, $entry->get_error_message(), array( 'entry_id' => $entry_id ), false );
+        return;
+    }
+
+    if ( ! adfoin_gravityformsac_may_change_entry( $entry, 'gravityforms_edit_entry_notes', $record, $parsed ) ) {
+        adfoin_gravityformsac_action_log( $record, __( 'Note not added: the entry does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id ), false );
         return;
     }
 

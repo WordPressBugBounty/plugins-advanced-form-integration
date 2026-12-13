@@ -143,7 +143,7 @@ function adfoin_get_buddypressac_fields() {
     $task = isset( $_POST['task'] ) ? sanitize_text_field( wp_unslash( $_POST['task'] ) ) : '';
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created. An existing user is only changed when it is the logged-in user who submitted the form.', 'advanced-form-integration' ) ),
     );
 
     if ( 'add_to_group' === $task ) {
@@ -239,8 +239,15 @@ function adfoin_buddypressac_send_data( $record, $posted_data ) {
     $response_body   = array( 'success' => false );
     $status_code     = 400;
 
+    $existing_user = ! empty( $prepared_data['email'] ) && is_email( $prepared_data['email'] ) ? get_user_by( 'email', $prepared_data['email'] ) : false;
+
     if ( empty( $prepared_data['email'] ) || ! is_email( $prepared_data['email'] ) ) {
         $response_body['message'] = __( 'A valid user email is required.', 'advanced-form-integration' );
+    } elseif ( $existing_user && ! adfoin_may_act_on_existing_user( $existing_user, 'buddypressac', $record, $prepared_data ) ) {
+        // SECURITY: an existing member may only be changed (profile or group
+        // membership) by its own logged-in owner, otherwise anyone could act on
+        // another member's account, including an administrator's.
+        $response_body['message'] = __( 'A user with this email already exists. They were not changed because it is not the logged-in user who submitted the form.', 'advanced-form-integration' );
     } elseif ( 'add_to_group' === $task ) {
         if ( ! $group_id ) {
             $response_body['message'] = __( 'A group is required.', 'advanced-form-integration' );

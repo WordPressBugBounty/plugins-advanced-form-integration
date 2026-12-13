@@ -99,7 +99,7 @@ function adfoin_get_suremembersac_fields() {
     adfoin_verify_nonce();
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'User Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created. An existing user is only changed when it is the logged-in user who submitted the form.', 'advanced-form-integration' ) ),
         array( 'key' => 'name', 'value' => __( 'User Display Name', 'advanced-form-integration' ), 'description' => __( 'Only used if a new user is created.', 'advanced-form-integration' ) ),
     );
 
@@ -196,6 +196,11 @@ function adfoin_suremembersac_send_data( $record, $posted_data ) {
         $response_body['message'] = __( 'A valid user email is required.', 'advanced-form-integration' );
     } elseif ( ! $group_id ) {
         $response_body['message'] = __( 'An access group is required.', 'advanced-form-integration' );
+    } elseif ( ( $existing_user = get_user_by( 'email', $prepared_data['email'] ) ) && ! adfoin_may_act_on_existing_user( $existing_user, 'suremembersac', $record, $prepared_data ) ) {
+        // SECURITY: an existing account may only be changed by its own
+        // logged-in owner, otherwise anyone could act on another user's
+        // account (including an administrator's) by typing their email.
+        $response_body['message'] = __( 'A user with this email already exists. They were not added to the access group because it is not the logged-in user who submitted the form.', 'advanced-form-integration' );
     } else {
         $user_id = adfoin_suremembersac_find_or_create_user( $prepared_data['email'], isset( $prepared_data['name'] ) ? $prepared_data['name'] : '' );
 

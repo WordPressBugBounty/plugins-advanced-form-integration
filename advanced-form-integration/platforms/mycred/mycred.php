@@ -101,6 +101,21 @@ function adfoin_mycred_send_data( $record, $posted_data ) {
         }
     }
 
+    // SECURITY: points and achievements may only be changed on the account of
+    // the logged-in user who submitted the form; otherwise anyone could award
+    // themselves points or drain/revoke another user's by typing their email.
+    $target = adfoin_mycred_action_resolve_user( $parsed );
+
+    if ( $target && ! adfoin_may_act_on_existing_user( $target, 'mycred', $record, $parsed ) ) {
+        adfoin_mycred_action_log(
+            $record,
+            __( 'myCred: the user was not changed because it is not the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'user_id' => (int) $target->ID ),
+            false
+        );
+        return;
+    }
+
     switch ( $task ) {
         case 'award_points':
             adfoin_mycred_action_award_points( $record, $parsed );

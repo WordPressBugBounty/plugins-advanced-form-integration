@@ -16,6 +16,9 @@ Vue.component('slicewpac', {
         }
     },
     mounted: function () {
+        if (typeof this.fielddata.affiliate_status === 'undefined') {
+            this.$set(this.fielddata, 'affiliate_status', '');
+        }
         this.getFields();
     },
     template: '#slicewpac-action-template'

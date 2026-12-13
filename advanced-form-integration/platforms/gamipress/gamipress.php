@@ -89,6 +89,21 @@ function adfoin_gamipress_send_data( $record, $posted_data ) {
         }
     }
 
+    // SECURITY: points and achievements may only be changed on the account of
+    // the logged-in user who submitted the form; otherwise anyone could award
+    // themselves points or drain/revoke another user's by typing their email.
+    $target = adfoin_gamipress_action_resolve_user( $parsed );
+
+    if ( $target && ! adfoin_may_act_on_existing_user( $target, 'gamipress', $record, $parsed ) ) {
+        adfoin_gamipress_log(
+            $record,
+            __( 'GamiPress: the user was not changed because it is not the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'user_id' => (int) $target->ID ),
+            false
+        );
+        return;
+    }
+
     if ( 'award_points' === $task ) {
         adfoin_gamipress_action_award_points( $record, $parsed );
     } elseif ( 'deduct_points' === $task ) {

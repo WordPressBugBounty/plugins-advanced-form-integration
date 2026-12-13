@@ -40,6 +40,14 @@ function adfoin_woocommerce_action_fields() {
                 </td>
             </tr>
 
+            <tr valign="top" v-if="action.task == 'create_order'">
+                <th scope="row"><?php esc_attr_e( 'Payment', 'advanced-form-integration' ); ?></th>
+                <td>
+                    <label><input type="checkbox" name="fieldData[payment_collected]" value="1" v-model="fielddata.payment_collected"> <?php esc_html_e( 'This form collects the payment itself (e.g. a Stripe or PayPal field)', 'advanced-form-integration' ); ?></label>
+                    <p class="description"><?php esc_html_e( 'Required for "Mark Paid" and paid order statuses (processing, completed) to work for visitors. Leave unticked on forms without a payment field, otherwise anyone could get paid orders, and downloadable products, without paying. Shop managers who are logged in are not affected.', 'advanced-form-integration' ); ?></p>
+                </td>
+            </tr>
+
             <tr valign="top" v-if="action.task == 'create_subscription'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
@@ -94,6 +102,14 @@ function adfoin_woocommerce_send_data( $record, $posted_data ) {
         foreach ( $field_data as $key => $value ) {
             $parsed[ $key ] = adfoin_get_parsed_values( $value, $posted_data );
         }
+    }
+
+    // SECURITY: the submitter may be an anonymous visitor. Limit what the
+    // form itself can decide (customer, prices, paid status).
+    $parsed = adfoin_woocommerce_apply_submitter_rules( $record, $task, $parsed, is_array( $field_data ) ? $field_data : array() );
+
+    if ( false === $parsed ) {
+        return;
     }
 
     switch ( $task ) {
@@ -776,6 +792,158 @@ function adfoin_woocommerce_parse_datetime_to_timestamp( $value ) {
     }
 
     return $timestamp;
+}
+
+/**
+ * Whether the logged-in submitter may decide anything about an order
+ * (customer, prices, paid status). Default: shop managers.
+ */
+function adfoin_woocommerce_is_trusted_submitter( $record, $parsed ) {
+    $trusted = is_user_logged_in() && ( current_user_can( 'edit_shop_orders' ) || current_user_can( 'manage_woocommerce' ) );
+
+    return (bool) apply_filters( 'adfoin_woocommerce_trusted_submitter', $trusted, $record, $parsed );
+}
+
+/**
+ * Restricts what an untrusted form submission can set.
+ *
+ * - A customer ID taken from the form must be the logged-in submitter.
+ * - Prices, totals, discounts, taxes and costs taken from the form are
+ *   ignored; WooCommerce calculates them from the products.
+ * - Line, shipping, fee and coupon JSON from the form may not carry
+ *   amounts for real products, negative fees or coupon discounts.
+ * - "Mark Paid" and paid statuses need the admin's "This form collects the
+ *   payment itself" setting; a paid flag or status from the form is ignored.
+ *
+ * Returns the adjusted values, or false when the action must not run.
+ */
+function adfoin_woocommerce_apply_submitter_rules( $record, $task, $parsed, $field_data ) {
+    if ( ! in_array( $task, array( 'create_order', 'create_subscription', 'create_booking' ), true ) || adfoin_woocommerce_is_trusted_submitter( $record, $parsed ) ) {
+        return $parsed;
+    }
+
+    $ignored = array();
+
+    // Customer: an ID from the form must be the logged-in submitter.
+    if ( isset( $parsed['customer_id'] ) && '' !== $parsed['customer_id'] && adfoin_field_is_form_controlled( $field_data, 'customer_id' ) ) {
+        $customer_id = absint( $parsed['customer_id'] );
+
+        if ( $customer_id && ! adfoin_may_act_on_existing_user( $customer_id, 'woocommerce', $record, $parsed ) ) {
+            adfoin_woocommerce_action_log( $record, __( 'Not created: the Customer ID comes from the form and is not the logged-in user who submitted it.', 'advanced-form-integration' ), array( 'customer_id' => $customer_id ), false );
+            return false;
+        }
+    }
+
+    // Money: never taken from the form.
+    $money_keys = array( 'total', 'shipping_total', 'discount_total', 'discount_tax', 'shipping_tax', 'cart_tax', 'pricing_base_cost', 'pricing_block_cost', 'pricing_display_cost' );
+
+    foreach ( $money_keys as $key ) {
+        if ( isset( $parsed[ $key ] ) && '' !== $parsed[ $key ] && adfoin_field_is_form_controlled( $field_data, $key ) ) {
+            unset( $parsed[ $key ] );
+            $ignored[] = $key;
+        }
+    }
+
+    foreach ( array( 'line_items_json', 'shipping_lines_json', 'fee_lines_json', 'coupon_lines_json' ) as $key ) {
+        if ( isset( $parsed[ $key ] ) && '' !== $parsed[ $key ] && adfoin_field_is_form_controlled( $field_data, $key ) ) {
+            $parsed[ $key ] = adfoin_woocommerce_strip_submitted_amounts( $key, $parsed[ $key ] );
+        }
+    }
+
+    // Meta from the form may not set hidden (underscore) keys.
+    foreach ( array( 'meta_json', 'order_meta_json' ) as $key ) {
+        if ( isset( $parsed[ $key ] ) && '' !== $parsed[ $key ] && adfoin_field_is_form_controlled( $field_data, $key ) ) {
+            $meta = json_decode( $parsed[ $key ], true );
+            $parsed[ $key ] = is_array( $meta ) ? wp_json_encode( array_filter( $meta, function ( $meta_key ) { return '_' !== substr( (string) $meta_key, 0, 1 ); }, ARRAY_FILTER_USE_KEY ) ) : '';
+        }
+    }
+
+    // Paid flag and status from the form are ignored.
+    foreach ( array( 'set_paid', 'status', 'order_status' ) as $key ) {
+        if ( isset( $parsed[ $key ] ) && '' !== $parsed[ $key ] && adfoin_field_is_form_controlled( $field_data, $key ) ) {
+            unset( $parsed[ $key ] );
+            $ignored[] = $key;
+        }
+    }
+
+    // Paid state set by the admin needs the "collects payment" setting.
+    $payment_collected = isset( $field_data['payment_collected'] ) && in_array( $field_data['payment_collected'], array( true, 1, '1', 'true' ), true );
+
+    if ( ! $payment_collected ) {
+        if ( 'create_order' === $task && ! empty( $parsed['set_paid'] ) && adfoin_woocommerce_is_truthy( $parsed['set_paid'] ) ) {
+            unset( $parsed['set_paid'] );
+            $ignored[] = 'set_paid';
+        }
+
+        $paid_statuses = array(
+            'create_order'        => array( 'processing', 'completed', 'wc-processing', 'wc-completed' ),
+            'create_subscription' => array( 'active', 'wc-active' ),
+            'create_booking'      => array( 'paid', 'confirmed', 'complete' ),
+        );
+        $status_key    = 'create_booking' === $task ? 'order_status' : 'status';
+
+        if ( isset( $parsed[ $status_key ] ) && in_array( strtolower( trim( (string) $parsed[ $status_key ] ) ), $paid_statuses[ $task ], true ) ) {
+            unset( $parsed[ $status_key ] );
+            $ignored[] = $status_key;
+        }
+    }
+
+    if ( $ignored ) {
+        $parsed['order_note'] = trim( ( isset( $parsed['order_note'] ) ? $parsed['order_note'] . "\n" : '' ) . sprintf(
+            /* translators: %s: comma-separated field keys */
+            __( 'Advanced Form Integration ignored these values for security (the form was not submitted by a shop manager): %s', 'advanced-form-integration' ),
+            implode( ', ', array_unique( $ignored ) )
+        ) );
+    }
+
+    return $parsed;
+}
+
+/**
+ * Removes amounts a visitor could use to change what they pay.
+ */
+function adfoin_woocommerce_strip_submitted_amounts( $key, $json ) {
+    $items = json_decode( $json, true );
+
+    if ( ! is_array( $items ) ) {
+        return '';
+    }
+
+    $clean = array();
+
+    foreach ( $items as $item ) {
+        if ( ! is_array( $item ) ) {
+            continue;
+        }
+
+        if ( 'line_items_json' === $key ) {
+            // Real products are priced by the store.
+            if ( ! empty( $item['product_id'] ) || ! empty( $item['variation_id'] ) ) {
+                unset( $item['totals'] );
+            }
+            if ( isset( $item['quantity'] ) ) {
+                $item['quantity'] = max( 1, absint( $item['quantity'] ) );
+            }
+        } elseif ( 'fee_lines_json' === $key ) {
+            // No negative fees (discounts) from the form.
+            foreach ( array( 'amount', 'total' ) as $amount_key ) {
+                if ( isset( $item[ $amount_key ] ) && floatval( $item[ $amount_key ] ) < 0 ) {
+                    continue 2;
+                }
+            }
+        } elseif ( 'coupon_lines_json' === $key ) {
+            // Coupon lines would only lower the price.
+            continue;
+        } elseif ( 'shipping_lines_json' === $key ) {
+            if ( isset( $item['total'] ) && floatval( $item['total'] ) < 0 ) {
+                continue;
+            }
+        }
+
+        $clean[] = $item;
+    }
+
+    return wp_json_encode( $clean );
 }
 
 function adfoin_woocommerce_is_truthy( $value ) {

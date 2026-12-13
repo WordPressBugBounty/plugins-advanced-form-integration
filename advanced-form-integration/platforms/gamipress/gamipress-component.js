@@ -11,7 +11,7 @@ Vue.component('gamipress', {
             fieldLists: {
                 award_points: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['award_points'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_points'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_points'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['award_points'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'points', title: 'Points', task: ['award_points'], required: true, description: 'Required numeric value to award.' },
                     { type: 'text', value: 'points_type', title: 'Points Type Slug', task: ['award_points'], required: true, description: 'Required GamiPress points type slug.' },
@@ -22,7 +22,7 @@ Vue.component('gamipress', {
                 ],
                 deduct_points: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['deduct_points'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['deduct_points'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['deduct_points'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['deduct_points'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'points', title: 'Points', task: ['deduct_points'], required: true, description: 'Required positive numeric value to deduct.' },
                     { type: 'text', value: 'points_type', title: 'Points Type Slug', task: ['deduct_points'], required: true, description: 'Required GamiPress points type slug.' },
@@ -33,7 +33,7 @@ Vue.component('gamipress', {
                 ],
                 award_achievement: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['award_achievement'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_achievement'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_achievement'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['award_achievement'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'achievement_id', title: 'Achievement ID', task: ['award_achievement'], required: true, description: 'Required achievement, step, or rank post ID.' },
                     { type: 'text', value: 'admin_id', title: 'Admin User ID', task: ['award_achievement'], description: 'Optional admin/user performing the award.' },
@@ -43,7 +43,7 @@ Vue.component('gamipress', {
                 ],
                 revoke_achievement: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['revoke_achievement'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['revoke_achievement'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['revoke_achievement'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['revoke_achievement'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'achievement_id', title: 'Achievement ID', task: ['revoke_achievement'], required: true, description: 'Required achievement, step, or rank post ID to revoke.' },
                     { type: 'text', value: 'earning_id', title: 'Earning ID', task: ['revoke_achievement'], description: 'Optional specific earning ID to revoke.' }

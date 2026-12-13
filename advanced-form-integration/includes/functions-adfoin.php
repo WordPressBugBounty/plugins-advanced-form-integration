@@ -2983,6 +2983,138 @@ if ( !function_exists( 'adfoin_log_blocked_role' ) ) {
     }
 
 }
+if ( !function_exists( 'adfoin_may_act_on_existing_user' ) ) {
+    /**
+     * Whether a form submission may change an existing user's account.
+     *
+     * Actions that look a user up by a submitted email, ID or login must not
+     * let a visitor act on someone else's account, so by default only the
+     * logged-in user who submitted the form may be changed.
+     *
+     * @param WP_User|int $user     Matched user.
+     * @param string      $platform Action provider slug, used in the filter name.
+     * @param array       $record   Integration record.
+     * @param array       $data     Parsed field values.
+     * @return bool
+     */
+    function adfoin_may_act_on_existing_user(
+        $user,
+        $platform,
+        $record = array(),
+        $data = array()
+    ) {
+        $user_id = ( is_object( $user ) ? (int) $user->ID : (int) $user );
+        /**
+         * Filter whether a form submission may change an existing user's account.
+         * Default: only the logged-in owner.
+         *
+         * @param bool  $allowed Whether the change is allowed.
+         * @param int   $user_id Matched user ID.
+         * @param array $record  Integration record.
+         * @param array $data    Parsed field values.
+         */
+        return (bool) apply_filters(
+            "adfoin_{$platform}_allow_existing_user",
+            $user_id > 0 && get_current_user_id() === $user_id,
+            $user_id,
+            $record,
+            $data
+        );
+    }
+
+}
+if ( !function_exists( 'adfoin_field_is_form_controlled' ) ) {
+    /**
+     * Whether a saved field mapping takes its value from the submitted form
+     * (contains a {{tag}}) rather than a fixed value the admin typed in.
+     *
+     * @param array  $field_data Saved field mapping.
+     * @param string $key        Field key.
+     * @return bool
+     */
+    function adfoin_field_is_form_controlled(  $field_data, $key  ) {
+        return is_array( $field_data ) && isset( $field_data[$key] ) && is_string( $field_data[$key] ) && false !== strpos( $field_data[$key], '{{' );
+    }
+
+}
+if ( !function_exists( 'adfoin_may_change_existing_record' ) ) {
+    /**
+     * Whether a form submission may change or delete an existing record
+     * (post, entry, ...) picked by ID. $allowed is the platform's own check,
+     * normally a capability or ownership test for the logged-in user.
+     *
+     * @param bool   $allowed  Result of the platform's own check.
+     * @param string $platform Action provider slug, used in the filter name.
+     * @param int    $id       Record ID.
+     * @param array  $record   Integration record.
+     * @param array  $data     Parsed field values.
+     * @return bool
+     */
+    function adfoin_may_change_existing_record(
+        $allowed,
+        $platform,
+        $id,
+        $record = array(),
+        $data = array()
+    ) {
+        /**
+         * Filter whether a form submission may change an existing record.
+         * Default: only a logged-in user allowed to edit/delete it.
+         */
+        return (bool) apply_filters(
+            "adfoin_{$platform}_allow_record_change",
+            (bool) $allowed,
+            (int) $id,
+            $record,
+            $data
+        );
+    }
+
+}
+if ( !function_exists( 'adfoin_owner_gated_should_queue' ) ) {
+    /**
+     * Run owner-gated actions synchronously: the ownership check needs the user
+     * who submitted the form, and a queued job runs with no logged-in user.
+     */
+    function adfoin_owner_gated_should_queue(  $should_queue, $record  ) {
+        $providers = apply_filters( 'adfoin_owner_gated_providers', array(
+            'paidmembershippproac',
+            'gamipress',
+            'mycred',
+            'buddypressac',
+            'suremembersac',
+            'lifterlmsac',
+            'learndashac',
+            'tutorlmsac',
+            'masterstudyac',
+            'senseilmsac',
+            'slicewpac',
+            'academylms'
+        ) );
+        if ( isset( $record['action_provider'] ) && in_array( $record['action_provider'], (array) $providers, true ) ) {
+            return false;
+        }
+        // Single tasks that check the logged-in user; the provider's other tasks may queue.
+        $tasks = apply_filters( 'adfoin_owner_gated_tasks', array(
+            'wordpress'         => array('update_role'),
+            'theeventscalendar' => array('create_event', 'update_event', 'delete_event'),
+            'gravityformsac'    => array('update_entry', 'add_note'),
+            'bbpress'           => array('create_forum', 'create_topic', 'create_reply'),
+            'woocommerce'       => array('create_order', 'create_subscription', 'create_booking'),
+        ) );
+        if ( isset( $record['action_provider'], $record['task'], $tasks[$record['action_provider']] ) && in_array( $record['task'], (array) $tasks[$record['action_provider']], true ) ) {
+            return false;
+        }
+        return $should_queue;
+    }
+
+    add_filter(
+        'adfoin_should_queue',
+        'adfoin_owner_gated_should_queue',
+        10,
+        2
+    );
+}
 if ( !function_exists( 'adfoin_log_skipped_action' ) ) {
     /**
      * Record an action that was skipped locally (no remote request) in the

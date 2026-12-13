@@ -91,7 +91,7 @@ function adfoin_get_paidmembershippproac_fields() {
     adfoin_verify_nonce();
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'Email', 'advanced-form-integration' ), 'description' => __( 'Required. If a user with this email exists, their level is only changed when it is the logged-in user who submitted the form; otherwise a new user is created.', 'advanced-form-integration' ) ),
         array( 'key' => 'first_name', 'value' => __( 'First Name', 'advanced-form-integration' ), 'description' => __( 'Only used if a new user is created.', 'advanced-form-integration' ) ),
         array( 'key' => 'last_name', 'value' => __( 'Last Name', 'advanced-form-integration' ), 'description' => __( 'Only used if a new user is created.', 'advanced-form-integration' ) ),
     );
@@ -133,6 +133,17 @@ function adfoin_paidmembershippproac_find_or_create_user( $email, $first_name, $
     );
 
     return is_wp_error( $user_id ) ? 0 : $user_id;
+}
+
+/**
+ * Whether the submission may change the level of the account that owns $email:
+ * always when no account uses the email yet (one is created), otherwise only
+ * for the logged-in owner (filter: adfoin_paidmembershippproac_allow_existing_user).
+ */
+function adfoin_paidmembershippproac_may_update_existing( $email, $record, $prepared_data ) {
+    $user = get_user_by( 'email', $email );
+
+    return ! $user || adfoin_may_act_on_existing_user( $user, 'paidmembershippproac', $record, $prepared_data );
 }
 
 add_action( 'adfoin_paidmembershippproac_job_queue', 'adfoin_paidmembershippproac_job_queue', 10, 1 );
@@ -190,6 +201,11 @@ function adfoin_paidmembershippproac_send_data( $record, $posted_data ) {
         $response_body['message'] = __( 'A valid email address is required.', 'advanced-form-integration' );
     } elseif ( ! $level_id ) {
         $response_body['message'] = __( 'A membership level is required.', 'advanced-form-integration' );
+    } elseif ( ! adfoin_paidmembershippproac_may_update_existing( $prepared_data['email'], $record, $prepared_data ) ) {
+        // SECURITY: an existing account's level may only be changed by its own
+        // logged-in owner, otherwise anyone could grant, replace or remove
+        // another member's level (including an administrator's) by email.
+        $response_body['message'] = __( 'A user with this email already exists. Their membership level was not changed because it is not the logged-in user who submitted the form.', 'advanced-form-integration' );
     } else {
         $user_id = adfoin_paidmembershippproac_find_or_create_user(
             $prepared_data['email'],

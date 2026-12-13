@@ -14,7 +14,7 @@ Vue.component('theeventscalendar', {
                     { type: 'text', value: 'status', title: 'Status', task: ['create_event'], description: 'publish, draft, pending, private, or future.' },
                     { type: 'text', value: 'content', title: 'Content', task: ['create_event'] },
                     { type: 'text', value: 'excerpt', title: 'Excerpt', task: ['create_event'] },
-                    { type: 'text', value: 'author_id', title: 'Author ID', task: ['create_event'], description: 'Optional WordPress user ID.' },
+                    { type: 'text', value: 'author_id', title: 'Author ID', task: ['create_event'], description: 'Optional WordPress user ID. A fixed ID always works; an ID taken from the form must be the logged-in user who submits it.' },
                     { type: 'text', value: 'start_date', title: 'Start Date (Y-m-d)', task: ['create_event'], required: true },
                     { type: 'text', value: 'start_time', title: 'Start Time (H:i)', task: ['create_event'] },
                     { type: 'text', value: 'end_date', title: 'End Date (Y-m-d)', task: ['create_event'], required: true },
@@ -33,12 +33,12 @@ Vue.component('theeventscalendar', {
                     { type: 'text', value: 'meta_json', title: 'Meta (JSON)', task: ['create_event'], description: 'Optional JSON object of additional meta.' }
                 ],
                 update_event: [
-                    { type: 'text', value: 'event_id', title: 'Event ID', task: ['update_event'], required: true },
+                    { type: 'text', value: 'event_id', title: 'Event ID', task: ['update_event'], required: true, description: 'The logged-in user who submits the form must be allowed to edit this event.' },
                     { type: 'text', value: 'title', title: 'Title', task: ['update_event'] },
                     { type: 'text', value: 'status', title: 'Status', task: ['update_event'] },
                     { type: 'text', value: 'content', title: 'Content', task: ['update_event'] },
                     { type: 'text', value: 'excerpt', title: 'Excerpt', task: ['update_event'] },
-                    { type: 'text', value: 'author_id', title: 'Author ID', task: ['update_event'] },
+                    { type: 'text', value: 'author_id', title: 'Author ID', task: ['update_event'], description: 'A fixed ID always works; an ID taken from the form must be the logged-in user who submits it.' },
                     { type: 'text', value: 'start_date', title: 'Start Date (Y-m-d)', task: ['update_event'] },
                     { type: 'text', value: 'start_time', title: 'Start Time (H:i)', task: ['update_event'] },
                     { type: 'text', value: 'end_date', title: 'End Date (Y-m-d)', task: ['update_event'] },
@@ -57,7 +57,7 @@ Vue.component('theeventscalendar', {
                     { type: 'text', value: 'meta_json', title: 'Meta (JSON)', task: ['update_event'] }
                 ],
                 delete_event: [
-                    { type: 'text', value: 'event_id', title: 'Event ID', task: ['delete_event'], required: true }
+                    { type: 'text', value: 'event_id', title: 'Event ID', task: ['delete_event'], required: true, description: 'The logged-in user who submits the form must be allowed to delete this event.' }
                 ]
             }
         }

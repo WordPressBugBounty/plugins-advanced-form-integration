@@ -11,10 +11,10 @@ Vue.component('academylms', {
             courseLoading: false,
             lessonLoading: false,
             fields: [
-                { type: 'text', value: 'email', title: 'Student Email', task: ['enroll', 'unenroll'], required: false },
+                { type: 'text', value: 'email', title: 'Student Email', task: ['enroll', 'unenroll'], required: true, description: 'An existing student is only changed when it is the logged-in user who submitted the form.' },
                 { type: 'text', value: 'firstName', title: 'First Name', task: ['enroll'], required: false },
                 { type: 'text', value: 'lastName', title: 'Last Name', task: ['enroll'], required: false },
-                { type: 'text', value: 'username', title: 'Username', task: ['enroll'], required: true },
+                { type: 'text', value: 'username', title: 'Username', task: ['enroll'], required: false, description: 'Used for new users. Defaults to the part of the email before @.' },
                 { type: 'text', value: 'password', title: 'Password', task: ['enroll'], required: true },
             ]
 

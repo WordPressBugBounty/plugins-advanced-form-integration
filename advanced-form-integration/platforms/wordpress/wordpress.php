@@ -529,7 +529,21 @@ function adfoin_wordpress_send_data( $record, $posted_data ) {
                     }
                 }
 
-                if ( $is_protected_user ) {
+                if ( ! $is_protected_user && ! adfoin_may_act_on_existing_user( $user, 'wordpress_update_role', $record, array( 'role' => $role ) ) ) {
+                    // SECURITY: only the logged-in user's own role may be changed
+                    // from a form submission, otherwise anyone could change any
+                    // member's role by submitting their ID, login or email.
+                    adfoin_log_skipped_action(
+                        $record,
+                        'WordPress Update Role',
+                        sprintf(
+                            /* translators: %d: user ID */
+                            __( 'User #%d was not changed because it is not the logged-in user who submitted the form.', 'advanced-form-integration' ),
+                            $user->ID
+                        ),
+                        array( 'user_id' => $user->ID, 'role' => $role )
+                    );
+                } elseif ( $is_protected_user ) {
                     error_log(
                         sprintf(
                             'AFI Security: Blocked attempt to change the role of privileged user #%d via WordPress Update Role integration (Integration ID: %s)',

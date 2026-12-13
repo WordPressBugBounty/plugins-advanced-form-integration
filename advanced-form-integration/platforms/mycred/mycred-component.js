@@ -11,7 +11,7 @@ Vue.component('mycred', {
             fieldLists: {
                 award_points: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['award_points'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_points'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['award_points'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['award_points'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'amount', title: 'Amount', task: ['award_points'], required: true, description: 'Required positive amount to credit.' },
                     { type: 'text', value: 'point_type', title: 'Point Type Key', task: ['award_points'], description: 'Optional myCred point type key.' },
@@ -22,7 +22,7 @@ Vue.component('mycred', {
                 ],
                 deduct_points: [
                     { type: 'text', value: 'user_id', title: 'User ID', task: ['deduct_points'], description: 'Optional WordPress user ID; provide user_id, email, or login.' },
-                    { type: 'text', value: 'user_email', title: 'User Email', task: ['deduct_points'], description: 'Optional email used to locate the user.' },
+                    { type: 'text', value: 'user_email', title: 'User Email', task: ['deduct_points'], description: 'Optional email used to locate the user. Only the logged-in user who submits the form can be changed.' },
                     { type: 'text', value: 'user_login', title: 'User Login', task: ['deduct_points'], description: 'Optional login/username used to locate the user.' },
                     { type: 'text', value: 'amount', title: 'Amount', task: ['deduct_points'], required: true, description: 'Required positive amount to debit.' },
                     { type: 'text', value: 'point_type', title: 'Point Type Key', task: ['deduct_points'], description: 'Optional myCred point type key.' },

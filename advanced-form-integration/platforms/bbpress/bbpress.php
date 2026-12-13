@@ -86,7 +86,7 @@ function adfoin_bbpress_action_fields() {
                 </td>
                 <td>
                     <input type="text" class="regular-text" v-model="fielddata.author" name="fieldData[author]">
-                    <p class="description"><?php esc_html_e( 'User ID, email, or username of the forum author. Defaults to the current user.', 'advanced-form-integration' ); ?></p>
+                    <p class="description"><?php esc_html_e( 'User ID, email, or username of the forum author. Defaults to the current user. A fixed author always works; an author taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -173,7 +173,7 @@ function adfoin_bbpress_action_fields() {
                 </td>
                 <td>
                     <input type="text" class="regular-text" v-model="fielddata.author" name="fieldData[author]">
-                    <p class="description"><?php esc_html_e( 'User ID, email, or username. Defaults to the current user.', 'advanced-form-integration' ); ?></p>
+                    <p class="description"><?php esc_html_e( 'User ID, email, or username. Defaults to the current user. A fixed author always works; an author taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -261,6 +261,7 @@ function adfoin_bbpress_action_fields() {
                 </td>
                 <td>
                     <input type="text" class="regular-text" v-model="fielddata.author" name="fieldData[author]">
+                    <p class="description"><?php esc_html_e( 'User ID, email, or username. Defaults to the current user. A fixed author always works; an author taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -326,6 +327,21 @@ if ( ! function_exists( 'adfoin_bbpress_send_data' ) ) {
             'success' => false,
             'message' => __( 'Unsupported action task.', 'advanced-form-integration' ),
         );
+
+        // SECURITY: an author taken from the form must be the logged-in user
+        // who submitted it, otherwise anyone could post as another member
+        // (including an administrator). A fixed author typed into the action
+        // settings by the admin is still allowed.
+        $author_input = isset( $fields['author'] ) ? $fields['author'] : '';
+        $author_id    = adfoin_field_is_form_controlled( $field_data, 'author' ) ? adfoin_bbpress_resolve_user_id( $author_input ) : 0;
+
+        if ( $author_id && get_current_user_id() !== $author_id && ! apply_filters( 'adfoin_bbpress_allow_author', current_user_can( 'moderate' ), $author_id, $record, $fields ) ) {
+            $task   = 'blocked_author';
+            $result = array(
+                'success' => false,
+                'message' => __( 'Not posted: the author comes from the form and is not the logged-in user who submitted it.', 'advanced-form-integration' ),
+            );
+        }
 
         switch ( $task ) {
             case 'create_forum':
