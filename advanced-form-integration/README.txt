@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.1
-Stable tag: 2.13.2
+Stable tag: 2.13.3
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,15 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.3 [2026-12-16] =
+
+* [Security] **WordPress** - "Create New Post": an author taken from the form must be the logged-in user who submitted it, so visitors can no longer publish as another user. Thanks to Priyanshu Kumar Thakur for responsibly reporting this.
+* [Security] **Actions that change existing records** - Updating, deleting or adding notes to an existing record picked by a value from the form now requires that the record belongs to the logged-in user who submitted it, or that they have the plugin's admin permission. Applies to LatePoint (customers, bookings), GiveWP (donors, donations), Ninja Tables (rows), WPForms (entries), ACF (posts), CiviCRM (contacts), WP CRM System (contacts) and FluentCRM (contact lists and tags).
+* [Security] **Values a visitor must not choose** - Statuses, amounts, commission rates, passwords, linked users, owners, hosts and authors taken from the form are ignored or refused unless a logged-in admin submits the form. Applies to AffiliateWP, FluentAffiliate, Fluent Booking, Appointment Hour Booking, Events Manager, Charitable, GiveWP, LatePoint, WPForms, Mail Mint, FluentCRM, FluentCommunity, Fluent Boards and BuddyBoss (only public groups can be joined from the form).
+* [Security] **Awesome Support, SupportCandy, Fluent Support** - Tickets can no longer be filed from the form under a staff or administrator account.
+* [Improved] **WP Event Manager, WP Job Manager, PropertyHive** - New "Listing status" setting to save submissions as Pending review instead of publishing them immediately.
+* [Improved] Values typed into an action's settings by the site admin keep working as before; only values mapped from form fields are restricted for visitors. Affected actions now run immediately instead of through the background queue.
 
 = 2.13.2 [2026-12-12] =
 
@@ -639,6 +648,9 @@ Major modernization release. Every existing integration keeps working unchanged 
 * [Fixed] The single-row Duplicate handler no longer shows a misleading "duplicated" success notice when the underlying INSERT fails.
 
 == Upgrade Notice ==
+
+= 2.13.3 =
+Security release. Charitable donations created by visitors without a mapped status are now saved as Pending instead of Completed; set a fixed "Completed" status in the integration to keep the old behaviour.
 
 = 2.13.2 =
 Security release. If a WooCommerce "Create Order" integration uses "Mark Paid" on a form that takes payment, enable "This form collects the payment itself" in that integration after updating, otherwise orders will stay unpaid.

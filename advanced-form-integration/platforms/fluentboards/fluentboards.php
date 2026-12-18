@@ -82,9 +82,9 @@ function adfoin_fluentboards_send_data( $record, $posted_data ) {
     }
 
     if ( 'create_board' === $task ) {
-        adfoin_fluentboards_create_board( $record, $parsed );
+        adfoin_fluentboards_create_board( $record, $parsed, $field_data );
     } elseif ( 'create_task' === $task ) {
-        adfoin_fluentboards_create_task( $record, $parsed );
+        adfoin_fluentboards_create_task( $record, $parsed, $field_data );
     }
 }
 endif;
@@ -97,7 +97,7 @@ endif;
 // ---------------------------------------------------------------------------
 
 if ( ! function_exists( 'adfoin_fluentboards_create_board' ) ) :
-function adfoin_fluentboards_create_board( $record, $parsed ) {
+function adfoin_fluentboards_create_board( $record, $parsed, $field_data = array() ) {
     $title = isset( $parsed['title'] ) ? sanitize_text_field( $parsed['title'] ) : '';
 
     if ( '' === $title ) {
@@ -119,6 +119,16 @@ function adfoin_fluentboards_create_board( $record, $parsed ) {
         adfoin_fluentboards_log(
             $record,
             __( 'Provided creator user ID does not exist.', 'advanced-form-integration' ),
+            array( 'created_by' => $created_by ),
+            false
+        );
+        return;
+    }
+
+    if ( $created_by && ! adfoin_form_user_allowed( $created_by, $field_data, 'created_by', 'fluentboards', 'manage_options', $record, $parsed ) ) {
+        adfoin_fluentboards_log(
+            $record,
+            __( 'Not created: the board creator taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
             array( 'created_by' => $created_by ),
             false
         );
@@ -186,11 +196,14 @@ endif;
 // ---------------------------------------------------------------------------
 
 if ( ! function_exists( 'adfoin_fluentboards_create_task' ) ) :
-function adfoin_fluentboards_create_task( $record, $parsed ) {
+function adfoin_fluentboards_create_task( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( '\FluentBoards\App\Services\TaskService' ) ) {
         adfoin_fluentboards_log( $record, __( 'Fluent Boards task service is not available.', 'advanced-form-integration' ), array(), false );
         return;
     }
+
+    $trusted = adfoin_fluentboards_is_trusted();
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'assignee_ids', 'watcher_ids', 'created_by' ), $trusted );
 
     $board_id   = isset( $parsed['board_id'] ) ? absint( $parsed['board_id'] ) : 0;
     $stage_id   = isset( $parsed['stage_id'] ) ? absint( $parsed['stage_id'] ) : 0;
@@ -199,6 +212,16 @@ function adfoin_fluentboards_create_task( $record, $parsed ) {
 
     if ( ! $board_id ) {
         adfoin_fluentboards_log( $record, __( 'Board ID is required to create a task.', 'advanced-form-integration' ), array(), false );
+        return;
+    }
+
+    if ( ! $trusted && adfoin_field_is_form_controlled( $field_data, 'board_id' ) && ! adfoin_may_change_existing_record( false, 'fluentboards', $board_id, $record, $parsed ) ) {
+        adfoin_fluentboards_log(
+            $record,
+            __( 'Not created: a board ID taken from the form is only accepted when a logged-in admin submits it.', 'advanced-form-integration' ),
+            array( 'board_id' => $board_id ),
+            false
+        );
         return;
     }
 
@@ -339,13 +362,21 @@ function adfoin_fluentboards_create_task( $record, $parsed ) {
         }
     }
 
+    $created_message = __( 'Task created successfully.', 'advanced-form-integration' );
+
+    if ( ! empty( $ignored ) ) {
+        /* translators: %s: comma-separated field keys */
+        $created_message .= ' ' . sprintf( __( 'Ignored form values: %s.', 'advanced-form-integration' ), implode( ', ', $ignored ) );
+    }
+
     adfoin_fluentboards_log(
         $record,
-        __( 'Task created successfully.', 'advanced-form-integration' ),
+        $created_message,
         array(
             'task_id'  => $task->id,
             'board_id' => $task->board_id,
             'stage_id' => $task->stage_id,
+            'ignored'  => $ignored,
         ),
         true
     );
@@ -355,6 +386,17 @@ endif;
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+if ( ! function_exists( 'adfoin_fluentboards_is_trusted' ) ) :
+/**
+ * Whether the logged-in submitter may set Fluent Boards values for others.
+ *
+ * @return bool
+ */
+function adfoin_fluentboards_is_trusted() {
+    return is_user_logged_in() && current_user_can( 'manage_options' );
+}
+endif;
 
 if ( ! function_exists( 'adfoin_fluentboards_parse_ids' ) ) :
 function adfoin_fluentboards_parse_ids( $value ) {

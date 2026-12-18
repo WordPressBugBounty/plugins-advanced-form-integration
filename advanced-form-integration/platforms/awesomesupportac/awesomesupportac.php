@@ -62,13 +62,22 @@ function adfoin_get_awesomesupportac_fields() {
     adfoin_verify_nonce();
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'Customer Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'Customer Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing user is matched by email, otherwise a new one is created. A value taken from the form that matches a staff/admin account must be the logged-in user who submits it.', 'advanced-form-integration' ) ),
         array( 'key' => 'name', 'value' => __( 'Customer Name', 'advanced-form-integration' ), 'description' => __( 'Only used if a new user is created.', 'advanced-form-integration' ) ),
         array( 'key' => 'subject', 'value' => __( 'Subject', 'advanced-form-integration' ), 'description' => __( 'Required.', 'advanced-form-integration' ) ),
         array( 'key' => 'message', 'value' => __( 'Message', 'advanced-form-integration' ), 'description' => __( 'Required.', 'advanced-form-integration' ) ),
     );
 
     wp_send_json_success( $fields );
+}
+
+/**
+ * Whether the logged-in submitter may file tickets for other existing users.
+ *
+ * @return bool
+ */
+function adfoin_awesomesupportac_is_trusted() {
+    return is_user_logged_in() && ( current_user_can( 'edit_other_ticket' ) || current_user_can( 'administer_awesome_support' ) || current_user_can( 'manage_options' ) );
 }
 
 /**
@@ -156,8 +165,20 @@ function adfoin_awesomesupportac_send_data( $record, $posted_data ) {
     $response_body   = array( 'success' => false );
     $status_code     = 400;
 
+    $existing_user = ! empty( $prepared_data['email'] ) && is_email( $prepared_data['email'] ) ? get_user_by( 'email', $prepared_data['email'] ) : false;
+
     if ( empty( $prepared_data['email'] ) || ! is_email( $prepared_data['email'] ) || empty( $prepared_data['subject'] ) || empty( $prepared_data['message'] ) ) {
         $response_body['message'] = __( 'A valid email, subject, and message are all required.', 'advanced-form-integration' );
+    } elseif (
+        $existing_user
+        && adfoin_field_is_form_controlled( $field_data, 'email' )
+        && ! adfoin_awesomesupportac_is_trusted()
+        && adfoin_is_staff_account( $existing_user )
+        && ! adfoin_may_act_on_existing_user( $existing_user, 'awesomesupportac', $record, $prepared_data )
+    ) {
+        $status_code              = 403;
+        $response_body['skipped'] = true;
+        $response_body['message'] = __( 'Not created: this email belongs to a staff account; tickets for staff accounts must be submitted while logged in as that user.', 'advanced-form-integration' );
     } else {
         $user_id = adfoin_awesomesupportac_find_or_create_user( $prepared_data['email'], isset( $prepared_data['name'] ) ? $prepared_data['name'] : '' );
 

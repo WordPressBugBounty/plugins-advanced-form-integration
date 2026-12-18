@@ -3071,6 +3071,137 @@ if ( !function_exists( 'adfoin_may_change_existing_record' ) ) {
     }
 
 }
+if ( !function_exists( 'adfoin_is_staff_account' ) ) {
+    /**
+     * Whether a user is staff (can edit posts or manage the site). Used where
+     * acting for an ordinary existing customer is normal (e.g. support
+     * tickets) but impersonating staff/administrators must be refused.
+     *
+     * @param WP_User|int $user User or ID.
+     * @return bool
+     */
+    function adfoin_is_staff_account(  $user  ) {
+        $user_id = ( is_object( $user ) ? (int) $user->ID : (int) $user );
+        if ( $user_id <= 0 ) {
+            return false;
+        }
+        $is_staff = user_can( $user_id, 'edit_posts' ) || user_can( $user_id, 'manage_options' );
+        return (bool) apply_filters( 'adfoin_is_staff_account', $is_staff, $user_id );
+    }
+
+}
+if ( !function_exists( 'adfoin_any_form_controlled' ) ) {
+    /**
+     * Whether any of the given fields takes its value from the form. Used to
+     * skip ownership checks when the admin fixed the target (ID/email) in the
+     * action settings.
+     */
+    function adfoin_any_form_controlled(  $field_data, $keys  ) {
+        foreach ( (array) $keys as $key ) {
+            if ( adfoin_field_is_form_controlled( $field_data, $key ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+}
+if ( !function_exists( 'adfoin_form_user_allowed' ) ) {
+    /**
+     * Whether a user ID that may come from the form (owner, author, customer,
+     * linked user, ...) may be used. Allowed when the value was typed in by
+     * the admin (no {{tag}}), when it is the logged-in submitter, or when the
+     * submitter has $capability.
+     *
+     * @param int    $user_id    Resolved user ID (0 = none).
+     * @param array  $field_data Saved field mapping.
+     * @param string $key        Field key the value came from.
+     * @param string $platform   Action provider slug (filter name).
+     * @param string $capability Capability that allows acting for others.
+     * @param array  $record     Integration record.
+     * @param array  $data       Parsed values.
+     * @return bool
+     */
+    function adfoin_form_user_allowed(
+        $user_id,
+        $field_data,
+        $key,
+        $platform,
+        $capability = 'edit_users',
+        $record = array(),
+        $data = array()
+    ) {
+        $user_id = (int) $user_id;
+        if ( $user_id <= 0 || !adfoin_field_is_form_controlled( $field_data, $key ) || get_current_user_id() === $user_id ) {
+            return true;
+        }
+        return (bool) apply_filters(
+            "adfoin_{$platform}_allow_form_user",
+            current_user_can( $capability ),
+            $user_id,
+            $key,
+            $record,
+            $data
+        );
+    }
+
+}
+if ( !function_exists( 'adfoin_strip_form_controlled' ) ) {
+    /**
+     * Removes values a visitor must not decide (status, amounts, passwords,
+     * ...) when they came from the form. Fixed admin values are kept.
+     * Nothing is removed when $trusted is true.
+     *
+     * @param array $data       Parsed values (by reference).
+     * @param array $field_data Saved field mapping.
+     * @param array $keys       Keys to check.
+     * @param bool  $trusted    Whether the submitter is trusted.
+     * @return array Keys that were removed.
+     */
+    function adfoin_strip_form_controlled(
+        &$data,
+        $field_data,
+        $keys,
+        $trusted = false
+    ) {
+        $removed = array();
+        if ( $trusted || !is_array( $data ) ) {
+            return $removed;
+        }
+        foreach ( (array) $keys as $key ) {
+            if ( isset( $data[$key] ) && '' !== $data[$key] && adfoin_field_is_form_controlled( $field_data, $key ) ) {
+                unset($data[$key]);
+                $removed[] = $key;
+            }
+        }
+        return $removed;
+    }
+
+}
+if ( !function_exists( 'adfoin_filter_meta_keys' ) ) {
+    /**
+     * Drops hidden (underscore-prefixed) and capability/role keys from a
+     * meta array that came from the form.
+     *
+     * @param array $meta Key => value.
+     * @return array
+     */
+    function adfoin_filter_meta_keys(  $meta  ) {
+        if ( !is_array( $meta ) ) {
+            return array();
+        }
+        global $wpdb;
+        $blocked = array($wpdb->prefix . 'capabilities', $wpdb->prefix . 'user_level', 'session_tokens');
+        foreach ( array_keys( $meta ) as $key ) {
+            $k = strtolower( (string) $key );
+            if ( '' === $k || '_' === $k[0] || in_array( $k, $blocked, true ) || false !== strpos( $k, 'capabilit' ) ) {
+                unset($meta[$key]);
+            }
+        }
+        return $meta;
+    }
+
+}
 if ( !function_exists( 'adfoin_owner_gated_should_queue' ) ) {
     /**
      * Run owner-gated actions synchronously: the ownership check needs the user
@@ -3089,14 +3220,36 @@ if ( !function_exists( 'adfoin_owner_gated_should_queue' ) ) {
             'masterstudyac',
             'senseilmsac',
             'slicewpac',
-            'academylms'
+            'academylms',
+            'latepoint',
+            'givewp',
+            'affiliatewp',
+            'fluentaffiliate',
+            'fluentbooking',
+            'ninjatables',
+            'wpformsac',
+            'acfac',
+            'civicrm',
+            'appointmenthourbooking',
+            'eventsmanager',
+            'charitable',
+            'fluentcrm',
+            'mailmint',
+            'wpcrmsystem',
+            'fluentcommunity',
+            'fluentboards',
+            'buddyboss',
+            'buddybosspro',
+            'awesomesupportac',
+            'supportcandy',
+            'fluentsupport'
         ) );
         if ( isset( $record['action_provider'] ) && in_array( $record['action_provider'], (array) $providers, true ) ) {
             return false;
         }
         // Single tasks that check the logged-in user; the provider's other tasks may queue.
         $tasks = apply_filters( 'adfoin_owner_gated_tasks', array(
-            'wordpress'         => array('update_role'),
+            'wordpress'         => array('update_role', 'create_post'),
             'theeventscalendar' => array('create_event', 'update_event', 'delete_event'),
             'gravityformsac'    => array('update_entry', 'add_note'),
             'bbpress'           => array('create_forum', 'create_topic', 'create_reply'),

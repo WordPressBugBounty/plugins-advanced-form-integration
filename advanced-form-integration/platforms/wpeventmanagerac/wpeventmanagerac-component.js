@@ -16,6 +16,10 @@ Vue.component('wpeventmanagerac', {
         }
     },
     mounted: function () {
+        if (typeof this.fielddata.listing_status == 'undefined') {
+            this.fielddata.listing_status = '';
+        }
+
         this.getFields();
     },
     template: '#wpeventmanagerac-action-template'

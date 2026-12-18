@@ -59,7 +59,7 @@ function adfoin_get_wpcrmsystem_fields() {
     adfoin_verify_nonce();
 
     $fields = array(
-        array( 'key' => 'email', 'value' => __( 'Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing contact is matched by email, otherwise a new one is created.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'Email', 'advanced-form-integration' ), 'description' => __( 'Required. Existing contact is matched by email, otherwise a new one is created. An existing contact is only updated when its own logged-in user (or an admin) submits the form.', 'advanced-form-integration' ) ),
         array( 'key' => 'first_name', 'value' => __( 'First Name', 'advanced-form-integration' ), 'description' => '' ),
         array( 'key' => 'last_name', 'value' => __( 'Last Name', 'advanced-form-integration' ), 'description' => '' ),
         array( 'key' => 'phone', 'value' => __( 'Phone', 'advanced-form-integration' ), 'description' => '' ),
@@ -123,8 +123,18 @@ function adfoin_wpcrmsystem_send_data( $record, $posted_data ) {
     $response_body   = array( 'success' => false );
     $status_code     = 400;
 
+    $existing_guard = '';
+
+    if ( ! empty( $prepared_data['email'] ) && is_email( $prepared_data['email'] ) && adfoin_field_is_form_controlled( $field_data, 'email' ) ) {
+        $existing_guard = adfoin_wpcrmsystem_guard_existing( $prepared_data, $record );
+    }
+
     if ( empty( $prepared_data['email'] ) || ! is_email( $prepared_data['email'] ) ) {
         $response_body['message'] = __( 'A valid email address is required.', 'advanced-form-integration' );
+    } elseif ( '' !== $existing_guard ) {
+        $status_code              = 403;
+        $response_body['skipped'] = true;
+        $response_body['message'] = $existing_guard;
     } else {
         // WPCRM_System_Create::contacts() reads every one of these keys directly
         // without isset() checks, so all must be present (defaulting to '').
@@ -177,4 +187,55 @@ function adfoin_wpcrmsystem_send_data( $record, $posted_data ) {
     );
 
     adfoin_add_to_log( $log_response, 'wpcrmsystem', $log_args, $record );
+}
+
+/**
+ * An existing contact (matched by email) may only be overwritten by its own
+ * logged-in user or a trusted submitter; otherwise anyone could change
+ * another contact's details by submitting their email.
+ *
+ * @param array $prepared_data Parsed values.
+ * @param array $record        Integration record.
+ *
+ * @return string Empty when allowed, otherwise the reason it was refused.
+ */
+function adfoin_wpcrmsystem_guard_existing( $prepared_data, $record ) {
+    $email = sanitize_email( $prepared_data['email'] );
+
+    // Same lookup WPCRM_System_Create::contacts() uses for find-or-create.
+    $existing = get_posts(
+        array(
+            'post_type'      => 'wpcrm-contact',
+            'meta_key'       => '_wpcrm_contact-email',
+            'meta_value'     => $email,
+            'post_status'    => 'publish',
+            'posts_per_page' => 1,
+            'fields'         => 'ids',
+        )
+    );
+
+    if ( empty( $existing ) ) {
+        return '';
+    }
+
+    $trusted = current_user_can( 'manage_options' );
+
+    /**
+     * Filter whether the submitter may update any existing contact.
+     *
+     * @param bool  $trusted       Default: logged-in user with manage_options.
+     * @param array $record        Integration record.
+     * @param array $prepared_data Parsed values.
+     */
+    $allowed = (bool) apply_filters( 'adfoin_wpcrmsystem_trusted_submitter', $trusted, $record, $prepared_data );
+
+    if ( ! $allowed && is_user_logged_in() ) {
+        $allowed = 0 === strcasecmp( $email, (string) wp_get_current_user()->user_email );
+    }
+
+    if ( adfoin_may_change_existing_record( $allowed, 'wpcrmsystem', (int) $existing[0], $record, $prepared_data ) ) {
+        return '';
+    }
+
+    return __( 'Not updated: a contact with this email already exists and it does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' );
 }

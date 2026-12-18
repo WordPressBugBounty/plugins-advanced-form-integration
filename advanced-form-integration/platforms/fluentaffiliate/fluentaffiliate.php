@@ -24,13 +24,13 @@ function adfoin_fluentaffiliate_action_fields() {
             <tr valign="top" v-if="action.task == 'create_affiliate'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Provide a WordPress user ID or email. An existing user is only updated when it is the logged-in user who submitted the form. If no user exists, a new user will be created using the supplied email/username. Optional fields may be left blank.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Provide a WordPress user ID or email. An existing user is only updated when it is the logged-in user who submitted the form. If no user exists, a new user will be created using the supplied email/username. Optional fields may be left blank. Status, rate type, rate and group taken from the form are ignored unless a logged-in admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'create_referral'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Affiliate ID and amount are required. Status should be unpaid, pending, or rejected. Amounts are stored in the site currency.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Affiliate ID and amount are required. Status should be unpaid, pending, or rejected. Amounts are stored in the site currency. Unless a logged-in admin submits the form, an affiliate ID or amount taken from the form is refused and status/order total from the form are ignored.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -92,15 +92,15 @@ function adfoin_fluentaffiliate_send_data( $record, $posted_data ) {
     }
 
     if ( 'create_affiliate' === $task ) {
-        adfoin_fluentaffiliate_create_affiliate( $record, $parsed );
+        adfoin_fluentaffiliate_create_affiliate( $record, $parsed, $field_data );
     } elseif ( 'create_referral' === $task ) {
-        adfoin_fluentaffiliate_create_referral( $record, $parsed );
+        adfoin_fluentaffiliate_create_referral( $record, $parsed, $field_data );
     }
 }
 endif;
 
 if ( ! function_exists( 'adfoin_fluentaffiliate_create_affiliate' ) ) :
-function adfoin_fluentaffiliate_create_affiliate( $record, $parsed ) {
+function adfoin_fluentaffiliate_create_affiliate( $record, $parsed, $field_data = array() ) {
     $user_id = isset( $parsed['user_id'] ) ? absint( $parsed['user_id'] ) : 0;
     $email   = isset( $parsed['user_email'] ) ? sanitize_email( $parsed['user_email'] ) : '';
 
@@ -243,6 +243,10 @@ function adfoin_fluentaffiliate_create_affiliate( $record, $parsed ) {
             )
         );
     }
+
+    // Status, rate and group from the form are dropped for visitors, so Fluent
+    // Affiliate's initial status and the default rate apply.
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'status', 'rate_type', 'rate', 'group_id' ), adfoin_fluentaffiliate_is_trusted() );
 
     $status = isset( $parsed['status'] ) ? strtolower( sanitize_text_field( $parsed['status'] ) ) : '';
     $valid_statuses = array( 'pending', 'active', 'inactive' );
@@ -402,12 +406,13 @@ function adfoin_fluentaffiliate_create_affiliate( $record, $parsed ) {
 
     adfoin_fluentaffiliate_log(
         $record,
-        __( 'Affiliate created/updated successfully.', 'advanced-form-integration' ),
+        __( 'Affiliate created/updated successfully.', 'advanced-form-integration' ) . adfoin_fluentaffiliate_ignored_note( $ignored ),
         array(
             'user_id'           => $user_id,
             'affiliate_id'      => $affiliate->id,
             'status'            => $affiliate->status,
             'new_user_created'  => $new_user_created,
+            'ignored'           => $ignored,
         ),
         true
     );
@@ -415,13 +420,38 @@ function adfoin_fluentaffiliate_create_affiliate( $record, $parsed ) {
 endif;
 
 if ( ! function_exists( 'adfoin_fluentaffiliate_create_referral' ) ) :
-function adfoin_fluentaffiliate_create_referral( $record, $parsed ) {
+function adfoin_fluentaffiliate_create_referral( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( '\FluentAffiliate\App\Models\Referral' ) ) {
         adfoin_fluentaffiliate_log( $record, __( 'Fluent Affiliate referral model is not available.', 'advanced-form-integration' ), array(), false );
         return;
     }
 
+    $is_trusted = adfoin_fluentaffiliate_is_trusted();
+
     $affiliate_id = isset( $parsed['affiliate_id'] ) ? absint( $parsed['affiliate_id'] ) : 0;
+
+    if ( $affiliate_id && ! $is_trusted && adfoin_field_is_form_controlled( $field_data, 'affiliate_id' )
+        && ! adfoin_may_change_existing_record( false, 'fluentaffiliate', $affiliate_id, $record, $parsed ) ) {
+        adfoin_fluentaffiliate_log(
+            $record,
+            __( 'Not created: the affiliate for a referral cannot be taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' ),
+            array( 'affiliate_id' => $affiliate_id ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'amount', 'status', 'order_total' ), $is_trusted );
+
+    if ( in_array( 'amount', $ignored, true ) ) {
+        adfoin_fluentaffiliate_log(
+            $record,
+            __( 'Not created: a referral amount taken from the form is only accepted when a logged-in admin submits it. Set a fixed amount instead.', 'advanced-form-integration' ),
+            array( 'affiliate_id' => $affiliate_id, 'ignored' => $ignored ),
+            false
+        );
+        return;
+    }
 
     if ( ! $affiliate_id ) {
         adfoin_fluentaffiliate_log(
@@ -588,15 +618,39 @@ function adfoin_fluentaffiliate_create_referral( $record, $parsed ) {
 
     adfoin_fluentaffiliate_log(
         $record,
-        __( 'Referral created successfully.', 'advanced-form-integration' ),
+        __( 'Referral created successfully.', 'advanced-form-integration' ) . adfoin_fluentaffiliate_ignored_note( $ignored ),
         array(
             'affiliate_id' => $affiliate_id,
             'referral_id'  => $referral->id,
             'amount'       => $amount,
             'status'       => $status,
+            'ignored'      => $ignored,
         ),
         true
     );
+}
+endif;
+
+if ( ! function_exists( 'adfoin_fluentaffiliate_is_trusted' ) ) :
+/**
+ * Whether the submitter may set affiliate status/rates and referral values.
+ */
+function adfoin_fluentaffiliate_is_trusted() {
+    return current_user_can( 'manage_options' );
+}
+endif;
+
+if ( ! function_exists( 'adfoin_fluentaffiliate_ignored_note' ) ) :
+/**
+ * Log suffix naming form values that were ignored.
+ */
+function adfoin_fluentaffiliate_ignored_note( $ignored ) {
+    if ( empty( $ignored ) ) {
+        return '';
+    }
+
+    /* translators: %s: comma-separated field keys */
+    return ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', array_unique( $ignored ) ) );
 }
 endif;
 

@@ -13,7 +13,7 @@ Vue.component('fluentsupport', {
             fields: [
                 { type: 'text', value: 'firstName', title: 'First Name', task: ['create_ticket'], required: false },
                 { type: 'text', value: 'lastName', title: 'Last Name', task: ['create_ticket'], required: false },
-                { type: 'text', value: 'email', title: 'Email', task: ['create_ticket'], required: false },
+                { type: 'text', value: 'email', title: 'Email', task: ['create_ticket'], required: false, description: 'A value taken from the form that matches a staff/admin account must be the logged-in user who submits it.' },
                 { type: 'text', value: 'subject', title: 'Subject', task: ['create_ticket'], required: false },
                 { type: 'textarea', value: 'message', title: 'Message', task: ['create_ticket'], required: false },
             ]

@@ -88,9 +88,9 @@ function adfoin_fluentcommunity_send_data( $record, $posted_data ) {
     }
 
     if ( 'create_space' === $task ) {
-        adfoin_fluentcommunity_create_space( $record, $parsed );
+        adfoin_fluentcommunity_create_space( $record, $parsed, $field_data );
     } elseif ( 'invite_member' === $task ) {
-        adfoin_fluentcommunity_invite_member( $record, $parsed );
+        adfoin_fluentcommunity_invite_member( $record, $parsed, $field_data );
     } elseif ( 'create_space_group' === $task ) {
         adfoin_fluentcommunity_create_group( $record, $parsed );
     }
@@ -105,7 +105,7 @@ endif;
 // ---------------------------------------------------------------------------
 
 if ( ! function_exists( 'adfoin_fluentcommunity_create_space' ) ) :
-function adfoin_fluentcommunity_create_space( $record, $parsed ) {
+function adfoin_fluentcommunity_create_space( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( '\FluentCommunity\App\Models\Space' ) ) {
         adfoin_fluentcommunity_log( $record, __( 'Fluent Community Space model is unavailable.', 'advanced-form-integration' ), $parsed, false );
         return;
@@ -157,10 +157,23 @@ function adfoin_fluentcommunity_create_space( $record, $parsed ) {
         }
     }
 
+    $trusted = adfoin_fluentcommunity_is_trusted();
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'settings_json' ), $trusted );
+
     $description = isset( $parsed['description'] ) ? sanitize_textarea_field( $parsed['description'] ) : '';
     $parent_id   = isset( $parsed['parent_id'] ) && '' !== $parsed['parent_id'] ? absint( $parsed['parent_id'] ) : null;
     $created_by  = isset( $parsed['created_by'] ) && '' !== $parsed['created_by'] ? absint( $parsed['created_by'] ) : 0;
     $settings    = isset( $parsed['settings_json'] ) ? adfoin_fluentcommunity_decode_json( $parsed['settings_json'] ) : array();
+
+    if ( $created_by && ! adfoin_form_user_allowed( $created_by, $field_data, 'created_by', 'fluentcommunity', 'manage_options', $record, $parsed ) ) {
+        adfoin_fluentcommunity_log(
+            $record,
+            __( 'Not created: the space owner taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
+            array( 'created_by' => $created_by ),
+            false
+        );
+        return;
+    }
 
     if ( $parent_id ) {
         if ( ! class_exists( '\FluentCommunity\App\Models\SpaceGroup' ) || ! \FluentCommunity\App\Models\SpaceGroup::find( $parent_id ) ) {
@@ -215,12 +228,20 @@ function adfoin_fluentcommunity_create_space( $record, $parsed ) {
 
     do_action( 'fluent_community/space/created', $space, $space_data );
 
+    $created_message = __( 'Space created successfully.', 'advanced-form-integration' );
+
+    if ( ! empty( $ignored ) ) {
+        /* translators: %s: comma-separated field keys */
+        $created_message .= ' ' . sprintf( __( 'Ignored form values: %s.', 'advanced-form-integration' ), implode( ', ', $ignored ) );
+    }
+
     adfoin_fluentcommunity_log(
         $record,
-        __( 'Space created successfully.', 'advanced-form-integration' ),
+        $created_message,
         array(
             'space_id' => $space->id,
             'title'    => $space->title,
+            'ignored'  => $ignored,
         ),
         true
     );
@@ -232,7 +253,7 @@ endif;
 // ---------------------------------------------------------------------------
 
 if ( ! function_exists( 'adfoin_fluentcommunity_invite_member' ) ) :
-function adfoin_fluentcommunity_invite_member( $record, $parsed ) {
+function adfoin_fluentcommunity_invite_member( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( '\FluentCommunity\Modules\Auth\Classes\InvitationService' ) ) {
         adfoin_fluentcommunity_log( $record, __( 'Invitation service is unavailable.', 'advanced-form-integration' ), $parsed, false );
         return;
@@ -251,6 +272,28 @@ function adfoin_fluentcommunity_invite_member( $record, $parsed ) {
                 'user_id'  => $user_id,
                 'email'    => $email,
             ),
+            false
+        );
+        return;
+    }
+
+    $trusted = adfoin_fluentcommunity_is_trusted();
+
+    if ( ! $trusted && adfoin_field_is_form_controlled( $field_data, 'space_id' ) && ! adfoin_may_change_existing_record( false, 'fluentcommunity', $space_id, $record, $parsed ) ) {
+        adfoin_fluentcommunity_log(
+            $record,
+            __( 'Not invited: a space ID taken from the form is only accepted when a logged-in admin submits it.', 'advanced-form-integration' ),
+            array( 'space_id' => $space_id ),
+            false
+        );
+        return;
+    }
+
+    if ( ! adfoin_form_user_allowed( $user_id, $field_data, 'user_id', 'fluentcommunity', 'manage_options', $record, $parsed ) ) {
+        adfoin_fluentcommunity_log(
+            $record,
+            __( 'Not invited: the inviter taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
+            array( 'user_id' => $user_id ),
             false
         );
         return;
@@ -413,6 +456,17 @@ endif;
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+if ( ! function_exists( 'adfoin_fluentcommunity_is_trusted' ) ) :
+/**
+ * Whether the logged-in submitter may set Fluent Community values for others.
+ *
+ * @return bool
+ */
+function adfoin_fluentcommunity_is_trusted() {
+    return is_user_logged_in() && current_user_can( 'manage_options' );
+}
+endif;
 
 if ( ! function_exists( 'adfoin_fluentcommunity_decode_json' ) ) :
 function adfoin_fluentcommunity_decode_json( $value ) {

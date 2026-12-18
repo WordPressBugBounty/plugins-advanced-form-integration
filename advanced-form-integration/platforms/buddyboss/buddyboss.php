@@ -142,12 +142,12 @@ if ( ! function_exists( 'adfoin_buddyboss_collect_extended_fields' ) ) {
             array(
                 'key'         => 'member_type',
                 'value'       => __( 'Member Type', 'advanced-form-integration' ),
-                'description' => __( 'BuddyBoss/BuddyPress member type slug.', 'advanced-form-integration' ),
+                'description' => __( 'BuddyBoss/BuddyPress member type slug. Ignored when taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' ),
             ),
             array(
                 'key'         => 'group_ids',
                 'value'       => __( 'Group IDs', 'advanced-form-integration' ),
-                'description' => __( 'Comma-separated list of group IDs to add the member to.', 'advanced-form-integration' ),
+                'description' => __( 'Comma-separated list of group IDs to add the member to. When taken from the form, only public groups are joined unless a logged-in admin submits it.', 'advanced-form-integration' ),
             ),
         );
 
@@ -238,7 +238,16 @@ if ( ! function_exists( 'adfoin_buddyboss_send_data' ) ) {
             $prepared_fields[ $key ] = $parsed_value;
         }
 
-        $result = adfoin_buddyboss_process_member( $prepared_fields, $allow_extended );
+        $trusted = adfoin_buddyboss_is_trusted();
+        $ignored = adfoin_strip_form_controlled( $prepared_fields, $data, array( 'member_type' ), $trusted );
+
+        $result = adfoin_buddyboss_process_member( $prepared_fields, $allow_extended, $data, $trusted );
+
+        if ( ! empty( $ignored ) ) {
+            $result['ignored'] = $ignored;
+            /* translators: %s: comma-separated field keys */
+            $result['message'] .= ' ' . sprintf( __( 'Ignored form values: %s.', 'advanced-form-integration' ), implode( ', ', $ignored ) );
+        }
 
         $log_request = $prepared_fields;
         if ( isset( $log_request['user_pass'] ) ) {
@@ -259,6 +268,17 @@ if ( ! function_exists( 'adfoin_buddyboss_send_data' ) ) {
         );
 
         adfoin_add_to_log( $log_response, 'buddyboss', $log_args, $record );
+    }
+}
+
+if ( ! function_exists( 'adfoin_buddyboss_is_trusted' ) ) {
+    /**
+     * Whether the logged-in submitter may set member types and private groups.
+     *
+     * @return bool
+     */
+    function adfoin_buddyboss_is_trusted() {
+        return is_user_logged_in() && ( current_user_can( 'bp_moderate' ) || current_user_can( 'manage_options' ) );
     }
 }
 
@@ -293,10 +313,12 @@ if ( ! function_exists( 'adfoin_buddyboss_process_member' ) ) {
      *
      * @param array $fields          Parsed fields.
      * @param bool  $allow_extended  Allow extended BuddyBoss fields.
+     * @param array $field_data      Saved field mapping (to tell form values from fixed ones).
+     * @param bool  $trusted         Whether the submitter is trusted.
      *
      * @return array
      */
-    function adfoin_buddyboss_process_member( $fields, $allow_extended = false ) {
+    function adfoin_buddyboss_process_member( $fields, $allow_extended = false, $field_data = array(), $trusted = true ) {
         $fields    = is_array( $fields ) ? $fields : array();
         $user_id   = 0;
         $creating  = false;
@@ -424,13 +446,39 @@ if ( ! function_exists( 'adfoin_buddyboss_process_member' ) ) {
 
             if ( ! empty( $fields['group_ids'] ) && function_exists( 'groups_join_group' ) ) {
                 $group_items = preg_split( '/[,|]+/', $fields['group_ids'] );
+                $public_only    = ! $trusted && adfoin_field_is_form_controlled( $field_data, 'group_ids' );
+                $skipped_groups = array();
                 if ( is_array( $group_items ) ) {
                     foreach ( $group_items as $group_item ) {
                         $group_id = absint( trim( $group_item ) );
-                        if ( $group_id > 0 ) {
-                            groups_join_group( $group_id, $user_id );
+                        if ( $group_id <= 0 ) {
+                            continue;
                         }
+
+                        if ( $public_only ) {
+                            $group  = function_exists( 'groups_get_group' ) ? groups_get_group( $group_id ) : null;
+                            $public = $group && ! empty( $group->id ) && 'public' === $group->status;
+
+                            /**
+                             * Filter whether a form value may add the member to this group.
+                             * Default: only public groups for visitors.
+                             */
+                            if ( ! apply_filters( 'adfoin_buddyboss_allow_form_group', $public, $group_id, $user_id, $fields ) ) {
+                                $skipped_groups[] = $group_id;
+                                continue;
+                            }
+                        }
+
+                        groups_join_group( $group_id, $user_id );
                     }
+                }
+
+                if ( $skipped_groups ) {
+                    $messages[] = sprintf(
+                        /* translators: %s: comma-separated group IDs */
+                        __( 'Not joined: groups %s are not public; group IDs taken from the form may only be public groups unless a logged-in admin submits the form.', 'advanced-form-integration' ),
+                        implode( ', ', $skipped_groups )
+                    );
                 }
             }
 

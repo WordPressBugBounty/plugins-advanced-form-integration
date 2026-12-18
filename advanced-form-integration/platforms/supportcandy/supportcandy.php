@@ -187,7 +187,7 @@ function adfoin_get_supportcandy_ticket_fields() {
 
     $fields = array(
         array( 'key' => 'name', 'value' => __( 'Customer Name', 'advanced-form-integration' ), 'description' => '' ),
-        array( 'key' => 'email', 'value' => __( 'Customer Email', 'advanced-form-integration' ), 'description' => __( 'Required. Used to find or create the customer.', 'advanced-form-integration' ) ),
+        array( 'key' => 'email', 'value' => __( 'Customer Email', 'advanced-form-integration' ), 'description' => __( 'Required. Used to find or create the customer. A value taken from the form that matches a staff/admin account must be the logged-in user who submits it.', 'advanced-form-integration' ) ),
         array( 'key' => 'subject', 'value' => __( 'Subject', 'advanced-form-integration' ), 'description' => __( 'Required.', 'advanced-form-integration' ) ),
         array( 'key' => 'description', 'value' => __( 'Description', 'advanced-form-integration' ), 'description' => __( 'Required. Becomes the ticket\'s first message.', 'advanced-form-integration' ) ),
     );
@@ -249,8 +249,18 @@ function adfoin_supportcandy_send_data( $record, $posted_data ) {
     $response_body   = array( 'success' => false );
     $status_code     = 400;
 
+    $linked_user_id = 0;
+
+    if ( ! empty( $prepared_data['email'] ) && is_email( $prepared_data['email'] ) && adfoin_field_is_form_controlled( $field_data, 'email' ) && ! adfoin_supportcandy_is_trusted() ) {
+        $linked_user_id = adfoin_supportcandy_linked_user_id( $prepared_data['email'] );
+    }
+
     if ( empty( $prepared_data['email'] ) || ! is_email( $prepared_data['email'] ) || empty( $prepared_data['subject'] ) || empty( $prepared_data['description'] ) ) {
         $response_body['message'] = __( 'A valid email, subject, and description are required to create a SupportCandy ticket.', 'advanced-form-integration' );
+    } elseif ( $linked_user_id && adfoin_is_staff_account( $linked_user_id ) && ! adfoin_may_act_on_existing_user( $linked_user_id, 'supportcandy', $record, $prepared_data ) ) {
+        $status_code              = 403;
+        $response_body['skipped'] = true;
+        $response_body['message'] = __( 'Not created: this email belongs to a staff account; tickets for staff accounts must be submitted while logged in as that user.', 'advanced-form-integration' );
     } else {
         if ( ! $category_id ) {
             $category_id = adfoin_supportcandy_get_default_id( 'WPSC_Category' );
@@ -342,6 +352,47 @@ function adfoin_supportcandy_send_data( $record, $posted_data ) {
     );
 
     adfoin_add_to_log( $log_response, 'supportcandy', $log_args, $record );
+}
+
+/**
+ * Whether the logged-in submitter may file tickets for other customers.
+ *
+ * @return bool
+ */
+function adfoin_supportcandy_is_trusted() {
+    return is_user_logged_in() && current_user_can( 'manage_options' );
+}
+
+/**
+ * WordPress user ID linked to the SupportCandy customer (or the WP account)
+ * with this email; 0 for guest customers and unknown emails.
+ *
+ * @param string $email Customer email.
+ * @return int
+ */
+function adfoin_supportcandy_linked_user_id( $email ) {
+    $user_id = 0;
+
+    if ( class_exists( 'WPSC_Customer' ) && method_exists( 'WPSC_Customer', 'get_by_email' ) ) {
+        $customer = WPSC_Customer::get_by_email( $email );
+
+        // Read magic properties directly — SupportCandy models have __get() but no __isset().
+        if ( is_object( $customer ) && $customer->id ) {
+            $user = $customer->user;
+            if ( is_object( $user ) ) {
+                $user_id = isset( $user->ID ) ? (int) $user->ID : 0;
+            } else {
+                $user_id = absint( $user );
+            }
+        }
+    }
+
+    if ( ! $user_id ) {
+        $wp_user = get_user_by( 'email', $email );
+        $user_id = $wp_user ? (int) $wp_user->ID : 0;
+    }
+
+    return $user_id;
 }
 
 function adfoin_supportcandy_get_default_id( $class_name ) {

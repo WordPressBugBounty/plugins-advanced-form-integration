@@ -692,56 +692,117 @@ class ADFOIN_GoogleDrive extends Advanced_Form_Integration_OAuth2 {
             return;
         }
 
-        $file_path = isset($record_data['field_data']['fileField']) ? adfoin_get_parsed_values($record_data['field_data']['fileField'], $posted_data) : '';
-        $folder_id = isset($record_data['field_data']['folderId']) ? $record_data['field_data']['folderId'] : '';
-        $cred_id   = isset($record_data['field_data']['credId']) ? $record_data['field_data']['credId'] : '';
+        $file_value = isset($record_data['field_data']['fileField']) ? adfoin_get_parsed_values($record_data['field_data']['fileField'], $posted_data) : '';
+        $folder_id  = isset($record_data['field_data']['folderId']) ? $record_data['field_data']['folderId'] : '';
+        $cred_id    = isset($record_data['field_data']['credId']) ? $record_data['field_data']['credId'] : '';
 
         // Set credentials if provided
         if ($cred_id) {
             $this->set_credentials($cred_id);
         }
 
-        if (!$file_path || !$folder_id) {
+        // A single server path may contain spaces, so don't split it.
+        $files = (is_string($file_value) && '' !== trim($file_value) && false === strpos($file_value, ',') && is_file(trim($file_value)))
+            ? [trim($file_value)]
+            : adfoin_parse_file_list($file_value);
+
+        if (empty($files) || !$folder_id) {
             return;
         }
 
         $url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart";
 
-        $metadata = wp_json_encode([
-            'name' => basename($file_path),
-            'parents' => [$folder_id]
-        ]);
+        // An upload field can hold several files; send each one.
+        foreach ($files as $file_ref) {
+            $file = $this->resolve_file($file_ref);
 
-        $file_content = file_get_contents($file_path);
+            // Never create an empty file on Drive when the upload can't be read.
+            $file_content = $file ? file_get_contents($file['path']) : false;
 
-        $boundary = uniqid();
-        $body = "--$boundary\r\n";
-        $body .= "Content-Type: application/json; charset=UTF-8\r\n\r\n";
-        $body .= $metadata . "\r\n";
-        $body .= "--$boundary\r\n";
-        $body .= "Content-Type: application/octet-stream\r\n\r\n";
-        $body .= $file_content . "\r\n";
-        $body .= "--$boundary--";
+            if ($file && $file['is_temp']) {
+                wp_delete_file($file['path']);
+            }
 
-        // Go through the shared refresh-and-retry helper so an expired token
-        // (Google access tokens last an hour) is refreshed instead of failing.
-        $response = $this->request_with_token_refresh($url, [
-            'method'  => 'POST',
-            'timeout' => 60,
-            'headers' => [
-                'Content-Type' => 'multipart/related; boundary=' . $boundary,
-            ],
-            'body'    => $body,
-        ], null, $sent_args);
+            if (false === $file_content || '' === $file_content) {
+                adfoin_add_to_log(
+                    new WP_Error('file_not_readable', __('The uploaded file could not be read, so nothing was sent to Google Drive.', 'advanced-form-integration')),
+                    $url,
+                    ['body' => ['file' => $file_ref]],
+                    $record
+                );
+                continue;
+            }
 
-        // Log the file details, not the binary body.
-        $sent_args['body'] = [
-            'metadata' => json_decode($metadata, true),
-            'file'     => basename($file_path),
-            'bytes'    => strlen((string) $file_content),
-        ];
+            $metadata = wp_json_encode([
+                'name'    => $file['name'],
+                'parents' => [$folder_id]
+            ]);
 
-        adfoin_add_to_log($response, $url, $sent_args, $record);
+            $boundary = uniqid();
+            $body = "--$boundary\r\n";
+            $body .= "Content-Type: application/json; charset=UTF-8\r\n\r\n";
+            $body .= $metadata . "\r\n";
+            $body .= "--$boundary\r\n";
+            $body .= "Content-Type: " . $file['type'] . "\r\n\r\n";
+            $body .= $file_content . "\r\n";
+            $body .= "--$boundary--";
+
+            // Go through the shared refresh-and-retry helper so an expired token
+            // (Google access tokens last an hour) is refreshed instead of failing.
+            $sent_args = [];
+            $response  = $this->request_with_token_refresh($url, [
+                'method'  => 'POST',
+                'timeout' => 60,
+                'headers' => [
+                    'Content-Type' => 'multipart/related; boundary=' . $boundary,
+                ],
+                'body'    => $body,
+            ], null, $sent_args);
+
+            // Log the file details, not the binary body.
+            $sent_args['body'] = [
+                'metadata' => json_decode($metadata, true),
+                'file'     => $file['name'],
+                'bytes'    => strlen($file_content),
+            ];
+
+            adfoin_add_to_log($response, $url, $sent_args, $record);
+        }
+    }
+
+    /**
+     * Resolve a submitted file reference to a local file.
+     *
+     * Form plugins (Avada, Gravity Forms, WPForms...) give us the upload URL.
+     * Reading that URL over HTTP fails on many hosts (allow_url_fopen off,
+     * loopback blocked, protected upload folders), so files under the uploads
+     * directory are read straight from disk. A plain server path is accepted
+     * only when it is inside the uploads directory.
+     */
+    protected function resolve_file($file_ref) {
+        $file_ref = trim((string) $file_ref);
+
+        if ('' !== $file_ref && !preg_match('#^https?://#i', $file_ref)) {
+            $upload_dir = wp_get_upload_dir();
+            $base_dir   = realpath($upload_dir['basedir']);
+            $real       = realpath($file_ref);
+
+            if (!$base_dir || !$real || 0 !== strpos($real, $base_dir . DIRECTORY_SEPARATOR) || !is_file($real) || !is_readable($real)) {
+                return false;
+            }
+
+            $name = sanitize_file_name(wp_basename($real));
+            $type = wp_check_filetype($name);
+
+            return [
+                'path'    => $real,
+                'name'    => $name,
+                'type'    => !empty($type['type']) ? $type['type'] : 'application/octet-stream',
+                'is_temp' => false,
+            ];
+        }
+
+        return adfoin_resolve_upload_file($file_ref);
     }
 }
 

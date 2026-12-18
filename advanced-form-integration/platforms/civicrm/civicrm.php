@@ -100,10 +100,16 @@ function adfoin_get_civicrm_contact_fields() {
 
             continue;
         }
+        $description = ! empty( $details['description'] ) ? $details['description'] : '';
+
+        if ( in_array( $field, array( 'id', 'contact_id' ), true ) ) {
+            $description = trim( $description . ' ' . __( 'Ignored when taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' ) );
+        }
+
         $all_fields[] = [
             'key' => $field,
             'value' => $details['title'],
-            'description' => $details['description'] ? $details['description'] : '',
+            'description' => $description,
         ];
     }
 
@@ -153,6 +159,37 @@ function adfoin_civicrm_send_data($record, $posted_data) {
             if ($key != 'groupId' && $value != '') {
                 $contact_data[$key] = adfoin_get_parsed_values($value, $posted_data);
             }
+        }
+
+        // A visitor must not pick an existing contact to overwrite by ID.
+        $trusted = current_user_can( 'edit_all_contacts' ) || current_user_can( 'manage_options' );
+
+        /**
+         * Filter whether the submitter may set the contact ID from the form.
+         *
+         * @param bool  $trusted      Default: logged-in user with "edit_all_contacts" or manage_options.
+         * @param array $record       Integration record.
+         * @param array $contact_data Parsed values.
+         */
+        $trusted = (bool) apply_filters( 'adfoin_civicrm_trusted_submitter', $trusted, $record, $contact_data );
+        $ignored = adfoin_strip_form_controlled( $contact_data, $data, array( 'id', 'contact_id' ), $trusted );
+
+        if ( ! empty( $ignored ) ) {
+            $ignored_message = sprintf(
+                /* translators: %s: comma-separated field keys */
+                __( 'Ignored form values for %s: an existing contact ID can only be taken from the form when a logged-in admin submits it. The contact is saved without it.', 'advanced-form-integration' ),
+                implode( ', ', $ignored )
+            );
+
+            adfoin_add_to_log(
+                array(
+                    'response' => array( 'code' => 200, 'message' => $ignored_message ),
+                    'body'     => wp_json_encode( array( 'ignored' => $ignored, 'message' => $ignored_message ) ),
+                ),
+                'civicrm',
+                array( 'method' => 'LOCAL', 'body' => $contact_data ),
+                $record
+            );
         }
 
         try {

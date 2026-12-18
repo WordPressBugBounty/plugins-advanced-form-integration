@@ -37,7 +37,7 @@ function adfoin_latepoint_action_fields() {
             <tr valign="top" v-if="action.task == 'create_customer'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Email is required. If a customer with that email already exists their record will be updated; otherwise a new customer is created. Optional fields update core profile or meta values.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Email is required. If a customer with that email already exists their record will be updated; otherwise a new customer is created. Optional fields update core profile or meta values. An existing customer is only updated when linked to the logged-in user who submits the form, or when an admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'update_customer'">
@@ -49,7 +49,7 @@ function adfoin_latepoint_action_fields() {
             <tr valign="top" v-if="action.task == 'update_booking_status'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Booking ID is required. Status must be a valid LatePoint status key such as approved, pending, cancelled, no_show, or completed (custom statuses are also accepted).', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Booking ID is required. Status must be a valid LatePoint status key such as approved, pending, cancelled, no_show, or completed (custom statuses are also accepted). The booking must belong to the logged-in user who submits the form (or an admin); a status taken from the form can only be cancelled unless an admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'add_booking_note'">
@@ -119,19 +119,19 @@ function adfoin_latepoint_send_data( $record, $posted_data ) {
 
     switch ( $task ) {
         case 'create_customer':
-            adfoin_latepoint_action_create_customer( $record, $parsed );
+            adfoin_latepoint_action_create_customer( $record, $parsed, $field_data );
             break;
         case 'update_customer':
-            adfoin_latepoint_action_update_customer( $record, $parsed );
+            adfoin_latepoint_action_update_customer( $record, $parsed, $field_data );
             break;
         case 'update_booking_status':
-            adfoin_latepoint_action_update_booking_status( $record, $parsed );
+            adfoin_latepoint_action_update_booking_status( $record, $parsed, $field_data );
             break;
         case 'add_booking_note':
-            adfoin_latepoint_action_add_booking_note( $record, $parsed );
+            adfoin_latepoint_action_add_booking_note( $record, $parsed, $field_data );
             break;
         case 'add_customer_note':
-            adfoin_latepoint_action_add_customer_note( $record, $parsed );
+            adfoin_latepoint_action_add_customer_note( $record, $parsed, $field_data );
             break;
         default:
             adfoin_latepoint_action_log(
@@ -144,7 +144,7 @@ function adfoin_latepoint_send_data( $record, $posted_data ) {
     }
 }
 
-function adfoin_latepoint_action_create_customer( $record, $parsed ) {
+function adfoin_latepoint_action_create_customer( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'OsCustomerModel' ) ) {
         adfoin_latepoint_action_log( $record, __( 'LatePoint customer model unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -159,9 +159,23 @@ function adfoin_latepoint_action_create_customer( $record, $parsed ) {
     $customer = adfoin_latepoint_action_get_customer_by_email( $email );
     $is_update = $customer instanceof OsCustomerModel && ! $customer->is_new_record();
 
+    if ( $is_update && ( adfoin_any_form_controlled( $field_data, array( 'customer_id', 'email' ) ) && ! adfoin_latepoint_may_change_customer( $customer, $record, $parsed ) ) ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not updated: the customer does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'customer_id' => $customer->id, 'email' => $email ),
+            false
+        );
+        return;
+    }
+
     if ( ! $is_update ) {
         $customer = new OsCustomerModel();
     }
+
+    // A visitor may set a password only on a brand-new customer (their own new account).
+    $ignored = adfoin_latepoint_strip_untrusted( $parsed, $field_data, $is_update ? array( 'password', 'status', 'initiated_by', 'initiated_by_id' ) : array( 'status', 'initiated_by', 'initiated_by_id' ) );
+    $ignored = array_merge( $ignored, adfoin_latepoint_check_form_user( $parsed, $field_data, $record ) );
 
     $data = array(
         'email'      => $email,
@@ -204,6 +218,7 @@ function adfoin_latepoint_action_create_customer( $record, $parsed ) {
             $meta_updates = array();
         }
     }
+    $meta_updates = adfoin_latepoint_filter_meta( $meta_updates, $field_data );
 
     $password = isset( $parsed['password'] ) ? $parsed['password'] : '';
     $timeline_note = isset( $parsed['timeline_note'] ) ? sanitize_textarea_field( $parsed['timeline_note'] ) : '';
@@ -234,16 +249,17 @@ function adfoin_latepoint_action_create_customer( $record, $parsed ) {
 
     adfoin_latepoint_action_log(
         $record,
-        $is_update ? __( 'Customer updated successfully.', 'advanced-form-integration' ) : __( 'Customer created successfully.', 'advanced-form-integration' ),
+        ( $is_update ? __( 'Customer updated successfully.', 'advanced-form-integration' ) : __( 'Customer created successfully.', 'advanced-form-integration' ) ) . adfoin_latepoint_ignored_note( $ignored ),
         array(
             'customer_id' => $customer->id,
             'email'       => $customer->email,
+            'ignored'     => $ignored,
         ),
         true
     );
 }
 
-function adfoin_latepoint_action_update_customer( $record, $parsed ) {
+function adfoin_latepoint_action_update_customer( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'OsCustomerModel' ) ) {
         adfoin_latepoint_action_log( $record, __( 'LatePoint customer model unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -271,6 +287,19 @@ function adfoin_latepoint_action_update_customer( $record, $parsed ) {
         );
         return;
     }
+
+    if ( ( adfoin_any_form_controlled( $field_data, array( 'customer_id', 'email' ) ) && ! adfoin_latepoint_may_change_customer( $customer, $record, $parsed ) ) ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not updated: the customer does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'customer_id' => $customer->id ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_latepoint_strip_untrusted( $parsed, $field_data, array( 'password', 'status', 'initiated_by', 'initiated_by_id' ) );
+    $ignored = array_merge( $ignored, adfoin_latepoint_check_form_user( $parsed, $field_data, $record ) );
 
     $update_data = array();
 
@@ -322,6 +351,7 @@ function adfoin_latepoint_action_update_customer( $record, $parsed ) {
             $meta_updates = array();
         }
     }
+    $meta_updates = adfoin_latepoint_filter_meta( $meta_updates, $field_data );
 
     $password = isset( $parsed['password'] ) ? $parsed['password'] : '';
     $timeline_note = isset( $parsed['timeline_note'] ) ? sanitize_textarea_field( $parsed['timeline_note'] ) : '';
@@ -355,16 +385,17 @@ function adfoin_latepoint_action_update_customer( $record, $parsed ) {
 
     adfoin_latepoint_action_log(
         $record,
-        __( 'Customer updated successfully.', 'advanced-form-integration' ),
+        __( 'Customer updated successfully.', 'advanced-form-integration' ) . adfoin_latepoint_ignored_note( $ignored ),
         array(
             'customer_id' => $customer->id,
             'email'       => $customer->email,
+            'ignored'     => $ignored,
         ),
         true
     );
 }
 
-function adfoin_latepoint_action_update_booking_status( $record, $parsed ) {
+function adfoin_latepoint_action_update_booking_status( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'OsBookingModel' ) ) {
         adfoin_latepoint_action_log( $record, __( 'LatePoint booking model unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -406,6 +437,29 @@ function adfoin_latepoint_action_update_booking_status( $record, $parsed ) {
         return;
     }
 
+    if ( ( adfoin_any_form_controlled( $field_data, array( 'booking_id' ) ) && ! adfoin_latepoint_may_change_booking( $booking, $record, $parsed ) ) ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not updated: the booking does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'booking_id' => $booking_id ),
+            false
+        );
+        return;
+    }
+
+    // Visitors may only cancel their own booking with a status taken from the form.
+    if ( 'cancelled' !== $status && adfoin_field_is_form_controlled( $field_data, 'status' ) && ! adfoin_latepoint_is_trusted() ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not updated: a booking status taken from the form can only be "cancelled" unless a logged-in admin submits it.', 'advanced-form-integration' ),
+            array( 'booking_id' => $booking_id, 'status' => $status ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_latepoint_strip_untrusted( $parsed, $field_data, array( 'initiated_by', 'initiated_by_id' ) );
+
     $note = isset( $parsed['note'] ) ? sanitize_textarea_field( $parsed['note'] ) : '';
     $initiated = adfoin_latepoint_action_parse_initiator( $parsed );
 
@@ -440,16 +494,17 @@ function adfoin_latepoint_action_update_booking_status( $record, $parsed ) {
 
     adfoin_latepoint_action_log(
         $record,
-        __( 'Booking status updated successfully.', 'advanced-form-integration' ),
+        __( 'Booking status updated successfully.', 'advanced-form-integration' ) . adfoin_latepoint_ignored_note( $ignored ),
         array(
             'booking_id' => $booking_id,
             'status'     => $status,
+            'ignored'    => $ignored,
         ),
         true
     );
 }
 
-function adfoin_latepoint_action_add_booking_note( $record, $parsed ) {
+function adfoin_latepoint_action_add_booking_note( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'OsActivityModel' ) || ! class_exists( 'OsBookingModel' ) ) {
         adfoin_latepoint_action_log( $record, __( 'LatePoint activity logging is unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -480,6 +535,18 @@ function adfoin_latepoint_action_add_booking_note( $record, $parsed ) {
         return;
     }
 
+    if ( ( adfoin_any_form_controlled( $field_data, array( 'booking_id' ) ) && ! adfoin_latepoint_may_change_booking( $booking, $record, $parsed ) ) ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not added: the booking does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'booking_id' => $booking_id ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_latepoint_strip_untrusted( $parsed, $field_data, array( 'initiated_by', 'initiated_by_id' ) );
+
     $initiated = adfoin_latepoint_action_parse_initiator( $parsed );
 
     $activity = adfoin_latepoint_action_create_activity(
@@ -507,16 +574,17 @@ function adfoin_latepoint_action_add_booking_note( $record, $parsed ) {
 
     adfoin_latepoint_action_log(
         $record,
-        __( 'Booking note added successfully.', 'advanced-form-integration' ),
+        __( 'Booking note added successfully.', 'advanced-form-integration' ) . adfoin_latepoint_ignored_note( $ignored ),
         array(
             'booking_id' => $booking_id,
             'activity_id' => $activity->id ?? null,
+            'ignored'     => $ignored,
         ),
         true
     );
 }
 
-function adfoin_latepoint_action_add_customer_note( $record, $parsed ) {
+function adfoin_latepoint_action_add_customer_note( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'OsCustomerModel' ) ) {
         adfoin_latepoint_action_log( $record, __( 'LatePoint customer model unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -566,6 +634,18 @@ function adfoin_latepoint_action_add_customer_note( $record, $parsed ) {
         return;
     }
 
+    if ( ( adfoin_any_form_controlled( $field_data, array( 'customer_id', 'email' ) ) && ! adfoin_latepoint_may_change_customer( $customer, $record, $parsed ) ) ) {
+        adfoin_latepoint_action_log(
+            $record,
+            __( 'Not added: the customer does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'customer_id' => $customer->id ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_latepoint_strip_untrusted( $parsed, $field_data, array( 'initiated_by', 'initiated_by_id' ) );
+
     $activity = adfoin_latepoint_action_add_customer_timeline_note( $customer, $note, $parsed );
 
     if ( ! $activity ) {
@@ -580,9 +660,10 @@ function adfoin_latepoint_action_add_customer_note( $record, $parsed ) {
 
     adfoin_latepoint_action_log(
         $record,
-        __( 'Customer note added successfully.', 'advanced-form-integration' ),
+        __( 'Customer note added successfully.', 'advanced-form-integration' ) . adfoin_latepoint_ignored_note( $ignored ),
         array(
             'customer_id' => $customer->id,
+            'ignored'     => $ignored,
         ),
         true
     );
@@ -724,6 +805,93 @@ function adfoin_latepoint_action_create_activity( $data ) {
     }
 
     return OsActivitiesHelper::create_activity( $data );
+}
+
+/**
+ * Whether the submitter may act on any LatePoint customer or booking.
+ */
+function adfoin_latepoint_is_trusted() {
+    return current_user_can( 'manage_options' );
+}
+
+/**
+ * Whether the submitter may change an existing customer: the customer must be
+ * linked to the logged-in user, or the submitter must be trusted.
+ */
+function adfoin_latepoint_may_change_customer( $customer, $record, $parsed ) {
+    $wp_user_id = is_object( $customer ) && isset( $customer->wordpress_user_id ) ? (int) $customer->wordpress_user_id : 0;
+    $allowed    = adfoin_latepoint_is_trusted() || ( $wp_user_id > 0 && get_current_user_id() === $wp_user_id );
+    $id         = is_object( $customer ) && isset( $customer->id ) ? (int) $customer->id : 0;
+
+    return adfoin_may_change_existing_record( $allowed, 'latepoint', $id, $record, $parsed );
+}
+
+/**
+ * Whether the submitter may change a booking: the booking's customer must be
+ * linked to the logged-in user, or the submitter must be trusted.
+ */
+function adfoin_latepoint_may_change_booking( $booking, $record, $parsed ) {
+    $allowed = adfoin_latepoint_is_trusted();
+
+    if ( ! $allowed && ! empty( $booking->customer_id ) && class_exists( 'OsCustomerModel' ) ) {
+        $customer   = new OsCustomerModel( (int) $booking->customer_id );
+        $wp_user_id = isset( $customer->wordpress_user_id ) ? (int) $customer->wordpress_user_id : 0;
+        $allowed    = $wp_user_id > 0 && get_current_user_id() === $wp_user_id;
+    }
+
+    return adfoin_may_change_existing_record( $allowed, 'latepoint', (int) $booking->id, $record, $parsed );
+}
+
+/**
+ * Removes form-controlled values a non-trusted submitter must not decide.
+ */
+function adfoin_latepoint_strip_untrusted( &$parsed, $field_data, $keys ) {
+    return adfoin_strip_form_controlled( $parsed, $field_data, $keys, adfoin_latepoint_is_trusted() );
+}
+
+/**
+ * Drops a form-controlled wordpress_user_id that is not the logged-in user
+ * (unless the submitter can edit users). Returns the ignored keys.
+ */
+function adfoin_latepoint_check_form_user( &$parsed, $field_data, $record ) {
+    if ( ! isset( $parsed['wordpress_user_id'] ) || '' === $parsed['wordpress_user_id'] ) {
+        return array();
+    }
+
+    if ( adfoin_form_user_allowed( absint( $parsed['wordpress_user_id'] ), $field_data, 'wordpress_user_id', 'latepoint', 'edit_users', $record, $parsed ) ) {
+        return array();
+    }
+
+    unset( $parsed['wordpress_user_id'] );
+
+    return array( 'wordpress_user_id' );
+}
+
+/**
+ * Drops hidden/capability meta keys from form-controlled meta JSON.
+ */
+function adfoin_latepoint_filter_meta( $meta, $field_data ) {
+    if ( empty( $meta ) || ! is_array( $meta ) ) {
+        return array();
+    }
+
+    if ( adfoin_field_is_form_controlled( $field_data, 'meta_json' ) && ! adfoin_latepoint_is_trusted() ) {
+        $meta = adfoin_filter_meta_keys( $meta );
+    }
+
+    return $meta;
+}
+
+/**
+ * Log suffix naming form values that were ignored.
+ */
+function adfoin_latepoint_ignored_note( $ignored ) {
+    if ( empty( $ignored ) ) {
+        return '';
+    }
+
+    /* translators: %s: comma-separated field keys */
+    return ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', array_unique( $ignored ) ) );
 }
 
 function adfoin_latepoint_action_log( $record, $message, $payload, $success ) {

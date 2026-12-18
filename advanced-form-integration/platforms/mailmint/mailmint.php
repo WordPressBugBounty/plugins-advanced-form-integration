@@ -101,7 +101,7 @@ function adfoin_get_mailmint_fields() {
         // ['key' => 'country', 'value' => 'Country'],
         // ['key' => 'phone_number', 'value' => 'Phone'],
         // ['key' => 'gender', 'value' => 'Gender'],
-        ['key' => 'status', 'value'    => 'Status', 'description' => 'pending, subscribed, unsubscribed, bounced'],
+        ['key' => 'status', 'value'    => 'Status', 'description' => 'pending, subscribed, unsubscribed, bounced. ' . __( 'Ignored when taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' )],
         ['key' => 'tags', 'value'    => 'Tag IDs', 'description' => 'Enter IDs only. ' . $tags_fields],
     ];
 
@@ -140,8 +140,40 @@ function adfoin_mailmint_send_data( $record, $posted_data ) {
             }
         }
 
+        $trusted = current_user_can( 'manage_options' );
+
+        /**
+         * Filter whether the submitter may set the contact status from the form.
+         *
+         * @param bool  $trusted         Default: logged-in user with manage_options.
+         * @param array $record          Integration record.
+         * @param array $subscriber_data Parsed values.
+         */
+        $trusted = (bool) apply_filters( 'adfoin_mailmint_trusted_submitter', $trusted, $record, $subscriber_data );
+
+        // A visitor must not choose the status (e.g. unsubscribe someone).
+        $ignored = adfoin_strip_form_controlled( $subscriber_data, $data, array( 'status' ), $trusted );
+
         if (class_exists('Mint\MRM\DataStores\ContactData') && class_exists('Mint\MRM\DataBase\Models\ContactModel')) {
             $existing_contact_id = Mint\MRM\DataBase\Models\ContactModel::is_contact_exist($subscriber_data['email']);
+
+            if ( ! empty( $ignored ) ) {
+                $ignored_message = sprintf(
+                    /* translators: %s: comma-separated field keys */
+                    __( 'Ignored form values for %s: only a logged-in admin may set them from the form. The contact is still saved.', 'advanced-form-integration' ),
+                    implode( ', ', array_unique( $ignored ) )
+                );
+
+                adfoin_add_to_log(
+                    array(
+                        'response' => array( 'code' => 200, 'message' => $ignored_message ),
+                        'body'     => wp_json_encode( array( 'ignored' => array_values( array_unique( $ignored ) ), 'message' => $ignored_message ) ),
+                    ),
+                    'mailmint',
+                    array( 'method' => 'LOCAL', 'body' => $subscriber_data ),
+                    $record
+                );
+            }
 
             if ($existing_contact_id) {
                 Mint\MRM\DataBase\Models\ContactModel::update($subscriber_data, $existing_contact_id);

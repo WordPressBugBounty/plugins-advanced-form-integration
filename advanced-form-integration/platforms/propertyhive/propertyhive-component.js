@@ -16,6 +16,10 @@ Vue.component('propertyhive', {
         }
     },
     mounted: function () {
+        if (typeof this.fielddata.listing_status == 'undefined') {
+            this.fielddata.listing_status = '';
+        }
+
         this.getFields();
     },
     template: '#propertyhive-action-template'

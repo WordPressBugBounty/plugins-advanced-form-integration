@@ -26,31 +26,31 @@ function adfoin_givewp_action_fields() {
             <tr valign="top" v-if="action.task == 'create_donor'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Email is required. If a donor with that email already exists the record is updated, otherwise a new donor is created. Optional profile fields are saved to donor meta.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Email is required. If a donor with that email already exists the record is updated, otherwise a new donor is created. Optional profile fields are saved to donor meta. An existing donor is only updated when linked to the logged-in user who submits the form, or when an admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'update_donor'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Provide a donor ID or donor email to update. Only the supplied fields are changed. Profile meta is updated when provided.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Provide a donor ID or donor email to update. Only the supplied fields are changed. Profile meta is updated when provided. The donor must be linked to the logged-in user who submits the form, or an admin must submit it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'create_donation'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Form ID and amount are required. Supply donor information via donor ID or contact fields. Optional metadata JSON is stored as payment meta and a note can be attached.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Form ID and amount are required. Supply donor information via donor ID or contact fields. Optional metadata JSON is stored as payment meta and a note can be attached. A status taken from the form is ignored (donation stays pending) unless a logged-in admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'update_donation_status'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Provide a donation ID and a valid GiveWP status key (pending, publish, refunded, failed, cancelled, abandoned, preapproval, processing, or revoked).', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Provide a donation ID and a valid GiveWP status key (pending, publish, refunded, failed, cancelled, abandoned, preapproval, processing, or revoked). The donation must belong to the logged-in user who submits the form, and a status taken from the form requires a logged-in admin.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
             <tr valign="top" v-if="action.task == 'add_donation_note'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Adds an internal note to the selected donation. Notes are stored in the payment activity log.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Adds an internal note to the selected donation. Notes are stored in the payment activity log. The donation must belong to the logged-in user who submits the form, or an admin must submit it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -97,21 +97,21 @@ function adfoin_givewp_send_data( $record, $posted_data ) {
     }
 
     if ( 'create_donor' === $task ) {
-        adfoin_givewp_action_create_donor( $record, $parsed );
+        adfoin_givewp_action_create_donor( $record, $parsed, $field_data );
     } elseif ( 'update_donor' === $task ) {
-        adfoin_givewp_action_update_donor( $record, $parsed );
+        adfoin_givewp_action_update_donor( $record, $parsed, $field_data );
     } elseif ( 'create_donation' === $task ) {
-        adfoin_givewp_action_create_donation( $record, $parsed );
+        adfoin_givewp_action_create_donation( $record, $parsed, $field_data );
     } elseif ( 'update_donation_status' === $task ) {
-        adfoin_givewp_action_update_donation_status( $record, $parsed );
+        adfoin_givewp_action_update_donation_status( $record, $parsed, $field_data );
     } elseif ( 'add_donation_note' === $task ) {
-        adfoin_givewp_action_add_donation_note( $record, $parsed );
+        adfoin_givewp_action_add_donation_note( $record, $parsed, $field_data );
     }
 }
 endif;
 
 if ( ! function_exists( 'adfoin_givewp_action_create_donor' ) ) :
-function adfoin_givewp_action_create_donor( $record, $parsed ) {
+function adfoin_givewp_action_create_donor( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'Give_Donor' ) ) {
         adfoin_givewp_action_log( $record, __( 'GiveWP donor class unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -140,6 +140,8 @@ function adfoin_givewp_action_create_donor( $record, $parsed ) {
     $name = '' !== $name ? $name : trim( $first_name . ' ' . $last_name );
     $name = '' !== $name ? $name : $email;
 
+    $ignored = adfoin_givewp_action_strip_untrusted( $parsed, $field_data, $record );
+
     $user_id = isset( $parsed['user_id'] ) && '' !== $parsed['user_id'] ? absint( $parsed['user_id'] ) : 0;
 
     $existing = Give()->donors ? Give()->donors->get_donor_by( 'email', $email ) : false;
@@ -164,6 +166,16 @@ function adfoin_givewp_action_create_donor( $record, $parsed ) {
     if ( $existing && isset( $existing->id ) ) {
         $donor_id = (int) $existing->id;
         $donor    = new Give_Donor( $donor_id );
+
+        if ( adfoin_any_form_controlled( $field_data, array( 'donor_id', 'email' ) ) && ! adfoin_givewp_action_may_change_donor( $donor, $record, $parsed ) ) {
+            adfoin_givewp_action_log(
+                $record,
+                __( 'Not updated: the donor does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+                array( 'donor_id' => $donor_id, 'email' => $email ),
+                false
+            );
+            return;
+        }
 
         $updates = array();
         if ( '' !== $name ) {
@@ -204,10 +216,11 @@ function adfoin_givewp_action_create_donor( $record, $parsed ) {
         }
 
         $payload['donor_id'] = $donor_id;
+        $payload['ignored']  = $ignored;
 
         adfoin_givewp_action_log(
             $record,
-            __( 'Donor updated successfully.', 'advanced-form-integration' ),
+            __( 'Donor updated successfully.', 'advanced-form-integration' ) . adfoin_givewp_action_ignored_note( $ignored ),
             $payload,
             true
         );
@@ -272,10 +285,11 @@ function adfoin_givewp_action_create_donor( $record, $parsed ) {
     }
 
     $payload['donor_id'] = $donor_id;
+    $payload['ignored']  = $ignored;
 
     adfoin_givewp_action_log(
         $record,
-        __( 'Donor created successfully.', 'advanced-form-integration' ),
+        __( 'Donor created successfully.', 'advanced-form-integration' ) . adfoin_givewp_action_ignored_note( $ignored ),
         $payload,
         true
     );
@@ -283,7 +297,7 @@ function adfoin_givewp_action_create_donor( $record, $parsed ) {
 endif;
 
 if ( ! function_exists( 'adfoin_givewp_action_update_donor' ) ) :
-function adfoin_givewp_action_update_donor( $record, $parsed ) {
+function adfoin_givewp_action_update_donor( $record, $parsed, $field_data = array() ) {
     if ( ! class_exists( 'Give_Donor' ) ) {
         adfoin_givewp_action_log( $record, __( 'GiveWP donor class unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -318,6 +332,18 @@ function adfoin_givewp_action_update_donor( $record, $parsed ) {
         );
         return;
     }
+
+    if ( adfoin_any_form_controlled( $field_data, array( 'donor_id', 'email' ) ) && ! adfoin_givewp_action_may_change_donor( $donor, $record, $parsed ) ) {
+        adfoin_givewp_action_log(
+            $record,
+            __( 'Not updated: the donor does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+            array( 'donor_id' => $donor->id ),
+            false
+        );
+        return;
+    }
+
+    $ignored = adfoin_givewp_action_strip_untrusted( $parsed, $field_data, $record );
 
     $updates = array();
 
@@ -383,9 +409,10 @@ function adfoin_givewp_action_update_donor( $record, $parsed ) {
 
     adfoin_givewp_action_log(
         $record,
-        __( 'Donor updated successfully.', 'advanced-form-integration' ),
+        __( 'Donor updated successfully.', 'advanced-form-integration' ) . adfoin_givewp_action_ignored_note( $ignored ),
         array(
             'donor_id' => $donor->id,
+            'ignored'  => $ignored,
         ),
         true
     );
@@ -393,7 +420,7 @@ function adfoin_givewp_action_update_donor( $record, $parsed ) {
 endif;
 
 if ( ! function_exists( 'adfoin_givewp_action_create_donation' ) ) :
-function adfoin_givewp_action_create_donation( $record, $parsed ) {
+function adfoin_givewp_action_create_donation( $record, $parsed, $field_data = array() ) {
     if ( ! function_exists( 'give_insert_payment' ) ) {
         adfoin_givewp_action_log( $record, __( 'GiveWP payment functions unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -417,9 +444,38 @@ function adfoin_givewp_action_create_donation( $record, $parsed ) {
         return;
     }
 
+    $is_trusted = adfoin_givewp_action_is_trusted();
+
+    // A status from the form is dropped for visitors, so the donation stays pending.
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'status' ), $is_trusted );
+
     $donor_id  = isset( $parsed['donor_id'] ) && '' !== $parsed['donor_id'] ? absint( $parsed['donor_id'] ) : 0;
     $user_id   = isset( $parsed['user_id'] ) && '' !== $parsed['user_id'] ? absint( $parsed['user_id'] ) : 0;
     $email     = isset( $parsed['email'] ) ? sanitize_email( $parsed['email'] ) : '';
+
+    if ( $donor_id && ! $is_trusted && adfoin_field_is_form_controlled( $field_data, 'donor_id' ) ) {
+        $form_donor = new Give_Donor( $donor_id );
+
+        if ( ! empty( $form_donor->id ) && ! adfoin_givewp_action_may_change_donor( $form_donor, $record, $parsed ) ) {
+            adfoin_givewp_action_log(
+                $record,
+                __( 'Not created: the donor does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
+                array( 'donor_id' => $donor_id ),
+                false
+            );
+            return;
+        }
+    }
+
+    if ( $user_id && ! $is_trusted && ! adfoin_form_user_allowed( $user_id, $field_data, 'user_id', 'givewp', 'edit_give_payments', $record, $parsed ) ) {
+        adfoin_givewp_action_log(
+            $record,
+            __( 'Not created: a user ID taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
+            array( 'user_id' => $user_id ),
+            false
+        );
+        return;
+    }
     $first_name = isset( $parsed['first_name'] ) ? sanitize_text_field( $parsed['first_name'] ) : '';
     $last_name  = isset( $parsed['last_name'] ) ? sanitize_text_field( $parsed['last_name'] ) : '';
     $title_prefix = isset( $parsed['title_prefix'] ) ? sanitize_text_field( $parsed['title_prefix'] ) : '';
@@ -553,7 +609,11 @@ function adfoin_givewp_action_create_donation( $record, $parsed ) {
                 false
             );
         } else {
-            foreach ( $meta_array as $meta_key => $meta_value ) {
+            if ( ! $is_trusted && adfoin_field_is_form_controlled( $field_data, 'meta_json' ) ) {
+                $meta_array = adfoin_filter_meta_keys( $meta_array );
+            }
+
+            foreach ( (array) $meta_array as $meta_key => $meta_value ) {
                 if ( '' === $meta_key ) {
                     continue;
                 }
@@ -572,12 +632,14 @@ function adfoin_givewp_action_create_donation( $record, $parsed ) {
 
     adfoin_givewp_action_log(
         $record,
-        __( 'Donation created successfully.', 'advanced-form-integration' ),
+        __( 'Donation created successfully.', 'advanced-form-integration' ) . adfoin_givewp_action_ignored_note( $ignored ),
         array(
             'donation_id' => $payment_id,
             'donor_id'    => $donor_id,
             'form_id'     => $form_id,
             'amount'      => $amount,
+            'status'      => $status,
+            'ignored'     => $ignored,
         ),
         true
     );
@@ -585,7 +647,7 @@ function adfoin_givewp_action_create_donation( $record, $parsed ) {
 endif;
 
 if ( ! function_exists( 'adfoin_givewp_action_update_donation_status' ) ) :
-function adfoin_givewp_action_update_donation_status( $record, $parsed ) {
+function adfoin_givewp_action_update_donation_status( $record, $parsed, $field_data = array() ) {
     if ( ! function_exists( 'give_update_payment_status' ) ) {
         adfoin_givewp_action_log( $record, __( 'GiveWP payment functions unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -597,6 +659,16 @@ function adfoin_givewp_action_update_donation_status( $record, $parsed ) {
 
     if ( ! $donation_id ) {
         adfoin_givewp_action_log( $record, __( 'Donation ID is required.', 'advanced-form-integration' ), array(), false );
+        return;
+    }
+
+    if ( adfoin_field_is_form_controlled( $field_data, 'status' ) && ! adfoin_givewp_action_is_trusted() ) {
+        adfoin_givewp_action_log(
+            $record,
+            __( 'Not updated: a donation status taken from the form is only accepted when a logged-in admin submits it.', 'advanced-form-integration' ),
+            array( 'donation_id' => $donation_id, 'status' => $status_raw ),
+            false
+        );
         return;
     }
 
@@ -621,6 +693,16 @@ function adfoin_givewp_action_update_donation_status( $record, $parsed ) {
         adfoin_givewp_action_log(
             $record,
             __( 'Donation could not be found.', 'advanced-form-integration' ),
+            array( 'donation_id' => $donation_id ),
+            false
+        );
+        return;
+    }
+
+    if ( adfoin_any_form_controlled( $field_data, array( 'donation_id' ) ) && ! adfoin_givewp_action_may_change_payment( $payment, $record, $parsed ) ) {
+        adfoin_givewp_action_log(
+            $record,
+            __( 'Not updated: the donation does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
             array( 'donation_id' => $donation_id ),
             false
         );
@@ -655,7 +737,7 @@ function adfoin_givewp_action_update_donation_status( $record, $parsed ) {
 endif;
 
 if ( ! function_exists( 'adfoin_givewp_action_add_donation_note' ) ) :
-function adfoin_givewp_action_add_donation_note( $record, $parsed ) {
+function adfoin_givewp_action_add_donation_note( $record, $parsed, $field_data = array() ) {
     if ( ! function_exists( 'give_insert_payment_note' ) ) {
         adfoin_givewp_action_log( $record, __( 'GiveWP payment functions unavailable.', 'advanced-form-integration' ), array(), false );
         return;
@@ -682,6 +764,16 @@ function adfoin_givewp_action_add_donation_note( $record, $parsed ) {
         adfoin_givewp_action_log(
             $record,
             __( 'Donation could not be found.', 'advanced-form-integration' ),
+            array( 'donation_id' => $donation_id ),
+            false
+        );
+        return;
+    }
+
+    if ( adfoin_any_form_controlled( $field_data, array( 'donation_id' ) ) && ! adfoin_givewp_action_may_change_payment( $payment, $record, $parsed ) ) {
+        adfoin_givewp_action_log(
+            $record,
+            __( 'Not added: the donation does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ),
             array( 'donation_id' => $donation_id ),
             false
         );
@@ -935,6 +1027,87 @@ function adfoin_givewp_action_decode_json( $value ) {
     }
 
     return $decoded;
+}
+endif;
+
+if ( ! function_exists( 'adfoin_givewp_action_is_trusted' ) ) :
+/**
+ * Whether the submitter may manage any GiveWP donor or donation.
+ */
+function adfoin_givewp_action_is_trusted() {
+    return current_user_can( 'edit_give_payments' ) || current_user_can( 'manage_give_settings' );
+}
+endif;
+
+if ( ! function_exists( 'adfoin_givewp_action_may_change_donor' ) ) :
+/**
+ * An existing donor may be changed only when linked to the logged-in user,
+ * or by a trusted submitter.
+ */
+function adfoin_givewp_action_may_change_donor( $donor, $record, $parsed ) {
+    $donor_user = is_object( $donor ) && isset( $donor->user_id ) ? (int) $donor->user_id : 0;
+    $allowed    = adfoin_givewp_action_is_trusted() || ( $donor_user > 0 && get_current_user_id() === $donor_user );
+    $donor_id   = is_object( $donor ) && isset( $donor->id ) ? (int) $donor->id : 0;
+
+    return adfoin_may_change_existing_record( $allowed, 'givewp', $donor_id, $record, $parsed );
+}
+endif;
+
+if ( ! function_exists( 'adfoin_givewp_action_may_change_payment' ) ) :
+/**
+ * A donation may be changed only when its donor is linked to the logged-in
+ * user, or by a trusted submitter.
+ */
+function adfoin_givewp_action_may_change_payment( $payment, $record, $parsed ) {
+    $allowed = adfoin_givewp_action_is_trusted();
+
+    if ( ! $allowed ) {
+        $current    = get_current_user_id();
+        $owner_user = isset( $payment->user_id ) ? (int) $payment->user_id : 0;
+
+        if ( $owner_user <= 0 && ! empty( $payment->donor_id ) && class_exists( 'Give_Donor' ) ) {
+            $donor      = new Give_Donor( (int) $payment->donor_id );
+            $owner_user = isset( $donor->user_id ) ? (int) $donor->user_id : 0;
+        }
+
+        $allowed = $current > 0 && $owner_user === $current;
+    }
+
+    return adfoin_may_change_existing_record( $allowed, 'givewp', (int) $payment->ID, $record, $parsed );
+}
+endif;
+
+if ( ! function_exists( 'adfoin_givewp_action_strip_untrusted' ) ) :
+/**
+ * Drops donor values a visitor must not decide when they came from the form:
+ * totals, payment IDs, tokens and a linked user other than themselves.
+ * Returns the ignored keys.
+ */
+function adfoin_givewp_action_strip_untrusted( &$parsed, $field_data, $record ) {
+    $trusted = adfoin_givewp_action_is_trusted();
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'purchase_value', 'purchase_count', 'payment_ids', 'token', 'verify_key', 'verify_throttle' ), $trusted );
+
+    if ( ! $trusted && isset( $parsed['user_id'] ) && '' !== $parsed['user_id']
+        && ! adfoin_form_user_allowed( absint( $parsed['user_id'] ), $field_data, 'user_id', 'givewp', 'edit_users', $record, $parsed ) ) {
+        unset( $parsed['user_id'] );
+        $ignored[] = 'user_id';
+    }
+
+    return $ignored;
+}
+endif;
+
+if ( ! function_exists( 'adfoin_givewp_action_ignored_note' ) ) :
+/**
+ * Log suffix naming form values that were ignored.
+ */
+function adfoin_givewp_action_ignored_note( $ignored ) {
+    if ( empty( $ignored ) ) {
+        return '';
+    }
+
+    /* translators: %s: comma-separated field keys */
+    return ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', array_unique( $ignored ) ) );
 }
 endif;
 

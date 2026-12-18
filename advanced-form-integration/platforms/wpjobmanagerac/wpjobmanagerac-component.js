@@ -25,6 +25,10 @@ Vue.component('wpjobmanagerac', {
         }
     },
     mounted: function () {
+        if (typeof this.fielddata.listing_status == 'undefined') {
+            this.fielddata.listing_status = '';
+        }
+
         if (typeof this.fielddata.jobTypeId == 'undefined') {
             this.fielddata.jobTypeId = '';
         }

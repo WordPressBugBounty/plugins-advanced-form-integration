@@ -93,7 +93,26 @@ if ( ! function_exists( 'adfoin_eventsmanager_send_data' ) ) {
         );
 
         if ( 'create_event' === $task ) {
-            $result = adfoin_eventsmanager_create_event( $fields );
+            $guard = adfoin_eventsmanager_guard_create_event( $fields, $field_data, $record );
+
+            if ( '' !== $guard['error'] ) {
+                $result = array(
+                    'success' => false,
+                    'skipped' => true,
+                    'message' => $guard['error'],
+                );
+            } else {
+                $result = adfoin_eventsmanager_create_event( $fields );
+
+                if ( ! empty( $guard['ignored'] ) ) {
+                    $result['ignored'] = $guard['ignored'];
+                    $result['message'] = ( isset( $result['message'] ) ? $result['message'] . ' ' : '' ) . sprintf(
+                        /* translators: %s: comma-separated field keys */
+                        __( 'Ignored form values for %s (only a logged-in user who can publish events may set them from the form).', 'advanced-form-integration' ),
+                        implode( ', ', $guard['ignored'] )
+                    );
+                }
+            }
         }
 
         $log_args = array(
@@ -110,6 +129,45 @@ if ( ! function_exists( 'adfoin_eventsmanager_send_data' ) ) {
         );
 
         adfoin_add_to_log( $log_response, 'eventsmanager', $log_args, $record );
+    }
+}
+
+if ( ! function_exists( 'adfoin_eventsmanager_guard_create_event' ) ) {
+    /**
+     * Checks form-controlled values a visitor must not decide: the event
+     * owner (impersonation) and the post/event status (publishing).
+     *
+     * @param array $fields     Parsed values (by reference; restricted keys may be removed).
+     * @param array $field_data Saved field mapping.
+     * @param array $record     Integration record.
+     *
+     * @return array { error: string, ignored: string[] }
+     */
+    function adfoin_eventsmanager_guard_create_event( &$fields, $field_data, $record ) {
+        $owner_id = adfoin_eventsmanager_absint_or_null( isset( $fields['ownerId'] ) ? $fields['ownerId'] : '' );
+
+        if ( $owner_id && ! adfoin_form_user_allowed( $owner_id, $field_data, 'ownerId', 'eventsmanager', 'edit_others_events', $record, $fields ) ) {
+            return array(
+                'error'   => __( 'Not created: the event owner taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
+                'ignored' => array(),
+            );
+        }
+
+        $can_publish = current_user_can( 'publish_events' );
+
+        /**
+         * Filter whether the submitter may set the post/event status from the form.
+         *
+         * @param bool  $can_publish Default: logged-in user with publish_events.
+         * @param array $record      Integration record.
+         * @param array $fields      Parsed values.
+         */
+        $can_publish = (bool) apply_filters( 'adfoin_eventsmanager_trusted_submitter', $can_publish, $record, $fields );
+
+        return array(
+            'error'   => '',
+            'ignored' => adfoin_strip_form_controlled( $fields, $field_data, array( 'forceStatus', 'eventStatus' ), $can_publish ),
+        );
     }
 }
 

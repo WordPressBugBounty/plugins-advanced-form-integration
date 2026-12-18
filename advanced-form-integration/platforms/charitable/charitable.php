@@ -70,6 +70,21 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
         $parsed[ $key ] = adfoin_get_parsed_values( $value, $posted_data );
     }
 
+    $trusted = current_user_can( 'manage_charitable_settings' ) || current_user_can( 'manage_options' );
+
+    /**
+     * Filter whether the submitter may set the donation status, donor ID and
+     * linked user from the form.
+     *
+     * @param bool  $trusted Default: logged-in user with manage_charitable_settings or manage_options.
+     * @param array $record  Integration record.
+     * @param array $parsed  Parsed values.
+     */
+    $trusted = (bool) apply_filters( 'adfoin_charitable_trusted_submitter', $trusted, $record, $parsed );
+
+    // A visitor must not mark a donation as paid or attach it to another donor.
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'status', 'donor_id' ), $trusted );
+
     $campaign_id = isset( $parsed['campaign_id'] ) ? absint( $parsed['campaign_id'] ) : 0;
     $amount_raw  = isset( $parsed['amount'] ) ? $parsed['amount'] : '';
 
@@ -110,9 +125,11 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
         $campaign_name = get_post_field( 'post_title', $campaign_id, 'raw' );
     }
 
-    $status = isset( $parsed['status'] ) ? sanitize_text_field( $parsed['status'] ) : 'charitable-completed';
+    // Unset/stripped status: Completed only for trusted submitters, Pending for visitors.
+    $default_status = $trusted ? 'charitable-completed' : 'charitable-pending';
+    $status         = isset( $parsed['status'] ) && '' !== $parsed['status'] ? sanitize_text_field( $parsed['status'] ) : $default_status;
     if ( function_exists( 'charitable_is_valid_donation_status' ) && ! charitable_is_valid_donation_status( $status ) ) {
-        $status = 'charitable-completed';
+        $status = $default_status;
     }
 
     $gateway = isset( $parsed['gateway'] ) ? sanitize_text_field( $parsed['gateway'] ) : '';
@@ -128,6 +145,19 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
     $donor_id = isset( $parsed['donor_id'] ) ? absint( $parsed['donor_id'] ) : 0;
 
     $donor_email = isset( $parsed['donor_email'] ) ? sanitize_email( $parsed['donor_email'] ) : '';
+
+    if ( $user_id && ! $trusted && ! adfoin_form_user_allowed( $user_id, $field_data, 'user_id', 'charitable', 'edit_users', $record, $parsed ) ) {
+        adfoin_charitable_log(
+            __( 'Not created: the user ID taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ),
+            $record,
+            array(
+                'campaign_id' => $campaign_id,
+                'user_id'     => $user_id,
+                'skipped'     => true,
+            )
+        );
+        return;
+    }
 
     if ( ! $donor_id && ! $user_id && ! $donor_email ) {
         adfoin_charitable_log(
@@ -193,6 +223,9 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
     if ( isset( $parsed['meta_json'] ) && '' !== $parsed['meta_json'] ) {
         $decoded_meta = json_decode( $parsed['meta_json'], true );
         if ( is_array( $decoded_meta ) ) {
+            // Drop hidden (_-prefixed) and capability keys.
+            $decoded_meta = adfoin_filter_meta_keys( $decoded_meta );
+
             foreach ( $decoded_meta as $meta_key => $value ) {
                 $meta_key = sanitize_key( $meta_key );
                 if ( '' !== $meta_key ) {
@@ -283,6 +316,10 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
         'meta_keys'    => array_keys( $meta ),
     );
 
+    if ( ! empty( $ignored ) ) {
+        $request_payload['ignored'] = $ignored;
+    }
+
     $donation_id = charitable_create_donation( $args );
 
     if ( ! $donation_id ) {
@@ -342,8 +379,18 @@ function adfoin_charitable_send_data( $record, $posted_data ) {
         }
     }
 
+    $success_message = __( 'Donation created successfully.', 'advanced-form-integration' );
+
+    if ( ! empty( $ignored ) ) {
+        $success_message .= ' ' . sprintf(
+            /* translators: %s: comma-separated field keys */
+            __( 'Ignored form values for %s (only a logged-in admin may set them from the form).', 'advanced-form-integration' ),
+            implode( ', ', $ignored )
+        );
+    }
+
     adfoin_charitable_log(
-        __( 'Donation created successfully.', 'advanced-form-integration' ),
+        $success_message,
         $record,
         array_merge(
             $request_payload,

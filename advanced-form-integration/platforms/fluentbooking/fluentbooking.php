@@ -36,6 +36,7 @@ function adfoin_fluentbooking_action_fields() {
                 <td>
                     <p class="description"><?php esc_html_e( 'Create a booking for an existing Fluent Booking event. Provide the calendar event ID along with the attendee timezone and start time.', 'advanced-form-integration' ); ?></p>
                     <p class="description"><?php esc_html_e( 'You may supply either a UTC start time or a local start time combined with the attendee timezone.', 'advanced-form-integration' ); ?></p>
+                    <p class="description"><?php esc_html_e( 'Status, payment status, contact ID and host/person user IDs taken from the form are ignored unless a logged-in admin submits it (a user ID may always be the submitter\'s own).', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -90,8 +91,17 @@ if ( ! function_exists( 'adfoin_fluentbooking_send_data' ) ) {
             'message' => __( 'Unsupported task.', 'advanced-form-integration' ),
         );
 
+        $ignored = array();
+
         if ( 'create_booking' === $task ) {
-            $result = adfoin_fluentbooking_create_booking( $fields );
+            $ignored = adfoin_fluentbooking_strip_untrusted( $fields, $field_data, $record );
+            $result  = adfoin_fluentbooking_create_booking( $fields );
+        }
+
+        if ( ! empty( $ignored ) ) {
+            $result['ignored'] = $ignored;
+            /* translators: %s: comma-separated field keys */
+            $result['message'] = ( isset( $result['message'] ) ? $result['message'] : '' ) . ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', $ignored ) );
         }
 
         $log_args = array(
@@ -108,6 +118,42 @@ if ( ! function_exists( 'adfoin_fluentbooking_send_data' ) ) {
         );
 
         adfoin_add_to_log( $log_response, 'fluentbooking', $log_args, $record );
+    }
+}
+
+if ( ! function_exists( 'adfoin_fluentbooking_strip_untrusted' ) ) {
+    /**
+     * Drops booking values a visitor must not decide when they came from the
+     * form: payment/booking status, linked contact, and host/person user IDs
+     * other than the logged-in submitter. Admin-fixed values are kept.
+     *
+     * @param array $fields     Parsed values (by reference).
+     * @param array $field_data Saved mapping.
+     * @param array $record     Integration record.
+     *
+     * @return array Ignored keys.
+     */
+    function adfoin_fluentbooking_strip_untrusted( &$fields, $field_data, $record ) {
+        $trusted = current_user_can( 'manage_options' );
+        $ignored = adfoin_strip_form_controlled( $fields, $field_data, array( 'paymentStatus', 'status', 'personContactId' ), $trusted );
+
+        foreach ( array( 'hostUserId', 'personUserId' ) as $user_key ) {
+            if ( ! isset( $fields[ $user_key ] ) || '' === $fields[ $user_key ] ) {
+                continue;
+            }
+
+            // The host must never be chosen by the submitter (not even themselves).
+            $allowed = 'hostUserId' === $user_key
+                ? ( $trusted || ! adfoin_field_is_form_controlled( $field_data, $user_key ) )
+                : adfoin_form_user_allowed( absint( $fields[ $user_key ] ), $field_data, $user_key, 'fluentbooking', 'manage_options', $record, $fields );
+
+            if ( ! $allowed ) {
+                unset( $fields[ $user_key ] );
+                $ignored[] = $user_key;
+            }
+        }
+
+        return $ignored;
     }
 }
 

@@ -24,14 +24,14 @@ function adfoin_affiliatewp_action_fields() {
             <tr valign="top" v-if="action.task == 'add_affiliate'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Either provide an existing WordPress user ID or supply a user email to allow AffiliateWP to create the user automatically. Other mapped fields are optional.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Either provide an existing WordPress user ID or supply a user email to allow AffiliateWP to create the user automatically. Other mapped fields are optional. A user ID or username from the form must be the logged-in user who submits it, and status/rate values from the form are ignored unless a logged-in admin submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
             <tr valign="top" v-if="action.task == 'add_referral'">
                 <th scope="row"><?php esc_attr_e( 'Instructions', 'advanced-form-integration' ); ?></th>
                 <td>
-                    <p><?php esc_html_e( 'Set the affiliate ID directly or pass the related user ID / username so AffiliateWP can locate the affiliate. Amount, reference, and status fields are recommended.', 'advanced-form-integration' ); ?></p>
+                    <p><?php esc_html_e( 'Set the affiliate ID directly or pass the related user ID / username so AffiliateWP can locate the affiliate. Amount, reference, and status fields are recommended. Unless a logged-in admin submits the form, amount, order total and status taken from the form are ignored and an affiliate taken from the form is refused.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -86,9 +86,43 @@ function adfoin_affiliatewp_send_data( $record, $posted_data ) {
         }
     }
 
+    $is_trusted = adfoin_affiliatewp_is_trusted();
+    $ignored    = array();
+    $refusal    = '';
+
+    if ( 'add_affiliate' === $task ) {
+        $refusal = adfoin_affiliatewp_check_affiliate_user( $prepared_data, $field_data, $record, $is_trusted );
+        // Without these AffiliateWP applies its own approval and rate defaults.
+        $ignored = adfoin_strip_form_controlled( $prepared_data, $field_data, array( 'status', 'rate', 'rate_type', 'flat_rate_basis' ), $is_trusted );
+    } elseif ( 'add_referral' === $task ) {
+        $ignored = adfoin_strip_form_controlled( $prepared_data, $field_data, array( 'amount', 'status', 'order_total' ), $is_trusted );
+
+        if ( ! $is_trusted ) {
+            foreach ( array( 'affiliate_id', 'user_id', 'user_name' ) as $affiliate_key ) {
+                if ( isset( $prepared_data[ $affiliate_key ] ) && adfoin_field_is_form_controlled( $field_data, $affiliate_key ) ) {
+                    $allowed = adfoin_may_change_existing_record( false, 'affiliatewp', absint( $prepared_data[ $affiliate_key ] ), $record, $prepared_data );
+
+                    if ( ! $allowed ) {
+                        $refusal = __( 'Not created: the affiliate for a referral cannot be taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' );
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    if ( '' !== $refusal ) {
+        adfoin_log_skipped_action( $record, 'affiliatewp', $refusal, array( 'task' => $task ) );
+        return;
+    }
+
     $request_payload = $prepared_data;
     $response_body   = array( 'success' => false );
     $status_code     = 400;
+
+    if ( ! empty( $ignored ) ) {
+        $request_payload['ignored'] = $ignored;
+    }
 
     if ( 'add_affiliate' === $task ) {
         if ( ! function_exists( 'affwp_add_affiliate' ) ) {
@@ -136,6 +170,11 @@ function adfoin_affiliatewp_send_data( $record, $posted_data ) {
         return;
     }
 
+    if ( ! empty( $ignored ) ) {
+        /* translators: %s: comma-separated field keys */
+        $response_body['message'] .= ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', $ignored ) );
+    }
+
     if ( isset( $request_payload['user_pass'] ) ) {
         $request_payload['user_pass'] = '********';
     }
@@ -154,6 +193,40 @@ function adfoin_affiliatewp_send_data( $record, $posted_data ) {
     );
 
     adfoin_add_to_log( $log_response, 'affiliatewp', $log_args, $record );
+}
+
+/**
+ * Whether the submitter may manage any affiliate or referral.
+ */
+function adfoin_affiliatewp_is_trusted() {
+    return current_user_can( 'manage_affiliates' );
+}
+
+/**
+ * A user ID / username taken from the form that matches an existing account
+ * must be the logged-in submitter (or the submitter must be trusted).
+ * Returns a refusal message, or '' when allowed.
+ */
+function adfoin_affiliatewp_check_affiliate_user( $data, $field_data, $record, $is_trusted ) {
+    if ( $is_trusted ) {
+        return '';
+    }
+
+    $user = false;
+
+    if ( ! empty( $data['user_id'] ) && adfoin_field_is_form_controlled( $field_data, 'user_id' ) ) {
+        $user = get_user_by( 'id', absint( $data['user_id'] ) );
+    }
+
+    if ( ! $user && ! empty( $data['user_name'] ) && adfoin_field_is_form_controlled( $field_data, 'user_name' ) ) {
+        $user = get_user_by( 'login', sanitize_text_field( $data['user_name'] ) );
+    }
+
+    if ( $user && ! adfoin_may_act_on_existing_user( $user, 'affiliatewp', $record, $data ) ) {
+        return __( 'Not created: the user taken from the form is not the logged-in user who submitted it.', 'advanced-form-integration' );
+    }
+
+    return '';
 }
 
 function adfoin_affiliatewp_prepare_affiliate_args( $data ) {

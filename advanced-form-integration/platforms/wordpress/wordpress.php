@@ -88,7 +88,7 @@ function adfoin_wordpress_action_fields() {
                         <option value=""><?php _e( 'Form Fields...', 'advanced-form-integration' ); ?></option>
                         <option v-for="(item, index) in trigger.formFields" :value="index" > {{item}}  </option>
                     </select>
-                    <p class="description"><?php _e( 'Username, email or User ID', 'advanced-form-integration' ); ?></p>
+                    <p class="description"><?php _e( 'Username, email or User ID. A fixed author always works; an author taken from the form must be the logged-in user who submits it.', 'advanced-form-integration' ); ?></p>
                 </td>
             </tr>
 
@@ -409,6 +409,25 @@ function adfoin_wordpress_send_data( $record, $posted_data ) {
                 if ( ! empty( $user ) ) {
                     $submitted_data['post_author'] = absint( $user->ID );
                 }
+            }
+        }
+
+        // SECURITY: an author taken from the form must be the logged-in user
+        // who submitted it (or a user who may edit others' posts), otherwise a
+        // visitor could publish as any user, including an administrator.
+        // A fixed author typed into the action settings by the admin is allowed.
+        if ( ! empty( $submitted_data['post_author'] ) && adfoin_field_is_form_controlled( $data, 'author' ) && get_current_user_id() !== (int) $submitted_data['post_author'] ) {
+            $post_type_object = get_post_type_object( $submitted_data['post_type'] ? $submitted_data['post_type'] : 'post' );
+            $can_edit_others  = $post_type_object && isset( $post_type_object->cap->edit_others_posts ) ? current_user_can( $post_type_object->cap->edit_others_posts ) : current_user_can( 'edit_others_posts' );
+
+            if ( ! apply_filters( 'adfoin_wordpress_allow_author', $can_edit_others, (int) $submitted_data['post_author'], $record, $data ) ) {
+                adfoin_log_skipped_action(
+                    $record,
+                    'wordpress',
+                    __( 'Post not created: the author comes from the form and is not the logged-in user who submitted it.', 'advanced-form-integration' ),
+                    array( 'author_id' => (int) $submitted_data['post_author'] )
+                );
+                return;
             }
         }
 

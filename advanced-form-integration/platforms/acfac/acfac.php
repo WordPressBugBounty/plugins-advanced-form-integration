@@ -63,7 +63,7 @@ function adfoin_get_acfac_fields() {
         array(
             'key'         => 'postId',
             'value'       => __( 'Post ID', 'advanced-form-integration' ),
-            'description' => __( 'Required. A post ID (123), or ACF\'s own conventions: user_5, term_9, option. If taken from a form field, only numeric IDs of public posts are accepted.', 'advanced-form-integration' ),
+            'description' => __( 'Required. A post ID (123), or ACF\'s own conventions: user_5, term_9, option. A post ID taken from the form must be a post the logged-in submitter can edit; user, term and option targets must be typed in.', 'advanced-form-integration' ),
         ),
         array(
             'key'         => 'selector',
@@ -194,8 +194,8 @@ function adfoin_acfac_is_dynamic( $template ) {
  *   back to a raw meta write under any key.
  * - The admin may type any of ACF's object IDs (123, user_5, term_9, option).
  *   A post ID taken from the submission must be a plain numeric ID of an
- *   existing post in a public post type. Users, terms and the options store
- *   can never be targeted from submitted data.
+ *   existing post the logged-in submitter can edit (edit_post). Users,
+ *   terms and the options store can never be targeted from submitted data.
  *
  * @param array $field_data    Raw saved mapping templates.
  * @param array $prepared_data Parsed values (postId may be normalised).
@@ -237,22 +237,25 @@ function adfoin_acfac_validate_target( $field_data, &$prepared_data, $record ) {
         return '';
     }
 
-    $allowed = false;
+    $allowed     = false;
+    $post_exists = false;
 
     if ( '' !== $post_id && ctype_digit( $post_id ) && (int) $post_id > 0 ) {
         $post = get_post( (int) $post_id );
 
         if ( $post && 'revision' !== $post->post_type && 'trash' !== $post->post_status ) {
-            $type_object = get_post_type_object( $post->post_type );
-            $allowed     = $type_object && ! empty( $type_object->public );
+            $post_exists = true;
+            // The logged-in submitter must be allowed to edit this post.
+            $allowed = current_user_can( 'edit_post', (int) $post->ID );
         }
     }
 
     /**
      * Filter whether a post ID taken from a form submission may be written to.
      *
-     * Default: only existing posts of public post types. Users, terms and the
-     * options page can never be targeted from submitted data.
+     * Default: only existing posts the logged-in submitter can edit
+     * (edit_post). Users, terms and the options page can never be targeted
+     * from submitted data.
      *
      * @param bool   $allowed  Whether the write is allowed.
      * @param string $post_id  Submitted post ID.
@@ -260,11 +263,20 @@ function adfoin_acfac_validate_target( $field_data, &$prepared_data, $record ) {
      * @param array  $record   Integration record.
      */
     $allowed = (bool) apply_filters( 'adfoin_acfac_allow_dynamic_post_id', $allowed, $post_id, $selector, $record );
+    $allowed = adfoin_may_change_existing_record( $allowed, 'acfac', (int) $post_id, $record, $prepared_data );
 
-    if ( ! $allowed || ! ctype_digit( $post_id ) ) {
+    if ( ! $post_exists || ! ctype_digit( $post_id ) ) {
         return sprintf(
             /* translators: %s: submitted post ID */
-            __( 'Refused: the submitted post ID "%s" is not an existing post in a public post type.', 'advanced-form-integration' ),
+            __( 'Refused: the submitted post ID "%s" is not an existing post.', 'advanced-form-integration' ),
+            $post_id
+        );
+    }
+
+    if ( ! $allowed ) {
+        return sprintf(
+            /* translators: %s: submitted post ID */
+            __( 'Not updated: the post ID "%s" was taken from the form and the logged-in user who submitted it is not allowed to edit that post.', 'advanced-form-integration' ),
             $post_id
         );
     }

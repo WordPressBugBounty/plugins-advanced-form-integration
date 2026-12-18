@@ -100,7 +100,7 @@ function adfoin_get_wpformsac_fields_ajax() {
     // Common metadata fields shared across update_entry / add_note. Required
     // for those tasks because the Entry ID is the only way to locate the row.
     if ( 'update_entry' === $task || 'add_note' === $task ) {
-        $fields[] = array( 'key' => 'entryId', 'value' => 'Entry ID', 'description' => 'Existing entry ID to update or annotate.', 'required' => true );
+        $fields[] = array( 'key' => 'entryId', 'value' => 'Entry ID', 'description' => 'Existing entry ID to update or annotate. The entry must belong to the logged-in user who submits the form (or an admin).', 'required' => true );
     }
 
     if ( 'create_entry' === $task || 'update_entry' === $task || 'add_note' === $task ) {
@@ -108,10 +108,10 @@ function adfoin_get_wpformsac_fields_ajax() {
     }
 
     if ( 'create_entry' === $task || 'update_entry' === $task ) {
-        $fields[] = array( 'key' => 'entryStatus',  'value' => 'Entry Status',          'description' => 'Allowed: empty, spam, trash, archived, pending.' );
+        $fields[] = array( 'key' => 'entryStatus',  'value' => 'Entry Status',          'description' => 'Allowed: empty, spam, trash, archived, pending. Ignored when taken from the form unless a logged-in admin submits it.' );
         $fields[] = array( 'key' => 'entryType',    'value' => 'Entry Type' );
         $fields[] = array( 'key' => 'postId',       'value' => 'Post ID' );
-        $fields[] = array( 'key' => 'userId',       'value' => 'User ID',               'description' => 'Defaults to the current user when blank.' );
+        $fields[] = array( 'key' => 'userId',       'value' => 'User ID',               'description' => 'Defaults to the current user when blank. A value taken from the form must be the logged-in user who submits it.' );
         $fields[] = array( 'key' => 'ipAddress',    'value' => 'IP Address',            'description' => 'Defaults to the visitor IP when blank.' );
         $fields[] = array( 'key' => 'userAgent',    'value' => 'User Agent',            'description' => 'Defaults to the request user agent when blank.' );
     }
@@ -277,23 +277,25 @@ function adfoin_wpformsac_send_data( $record, $posted_data ) {
     }
 
     if ( 'create_entry' === $task ) {
-        adfoin_wpformsac_action_create_entry( $record, $parsed, $field_map );
+        adfoin_wpformsac_action_create_entry( $record, $parsed, $field_map, $field_data );
     } elseif ( 'update_entry' === $task ) {
-        adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map );
+        adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map, $field_data );
     } elseif ( 'add_note' === $task ) {
-        adfoin_wpformsac_action_add_note( $record, $parsed );
+        adfoin_wpformsac_action_add_note( $record, $parsed, $field_data );
     } else {
         adfoin_wpformsac_action_log( $record, __( 'Unsupported WPForms task.', 'advanced-form-integration' ), array( 'task' => $task ), false );
     }
 }
 
-function adfoin_wpformsac_action_create_entry( $record, $parsed, $field_map ) {
+function adfoin_wpformsac_action_create_entry( $record, $parsed, $field_map, $field_data = array() ) {
     $form_id = isset( $parsed['formId'] ) ? absint( $parsed['formId'] ) : 0;
 
     if ( ! $form_id ) {
         adfoin_wpformsac_action_log( $record, __( 'A WPForm must be selected.', 'advanced-form-integration' ), $parsed, false );
         return;
     }
+
+    $ignored = adfoin_wpformsac_strip_untrusted( $parsed, $field_data, $record );
 
     $form_payload = adfoin_wpformsac_get_form_data( $form_id );
 
@@ -376,16 +378,17 @@ function adfoin_wpformsac_action_create_entry( $record, $parsed, $field_map ) {
 
     adfoin_wpformsac_action_log(
         $record,
-        __( 'WPForms entry created successfully.', 'advanced-form-integration' ),
+        __( 'WPForms entry created successfully.', 'advanced-form-integration' ) . adfoin_wpformsac_ignored_note( $ignored ),
         array(
             'form_id'  => $form_id,
             'entry_id' => $entry_id,
+            'ignored'  => $ignored,
         ),
         true
     );
 }
 
-function adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map ) {
+function adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map, $field_data = array() ) {
     $entry_id = isset( $parsed['entryId'] ) ? absint( $parsed['entryId'] ) : 0;
 
     if ( ! $entry_id ) {
@@ -406,6 +409,19 @@ function adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map ) {
         adfoin_wpformsac_action_log( $record, __( 'WPForms entry not found.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id ), false );
         return;
     }
+
+    if ( adfoin_any_form_controlled( $field_data, array( 'entryId' ) ) && ! adfoin_wpformsac_may_change_entry( $entry, $record, $parsed ) ) {
+        adfoin_wpformsac_action_log( $record, __( 'Not updated: the entry does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id ), false );
+        return;
+    }
+
+    if ( isset( $parsed['formId'] ) && '' !== $parsed['formId'] && absint( $parsed['formId'] ) !== absint( $entry->form_id )
+        && adfoin_field_is_form_controlled( $field_data, 'formId' ) && ! adfoin_wpformsac_is_trusted() ) {
+        adfoin_wpformsac_action_log( $record, __( 'Not updated: a form ID taken from the form must match the entry\'s form unless a logged-in admin submits it.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id, 'form_id' => absint( $parsed['formId'] ) ), false );
+        return;
+    }
+
+    $ignored = adfoin_wpformsac_strip_untrusted( $parsed, $field_data, $record );
 
     $form_id = isset( $parsed['formId'] ) && $parsed['formId'] !== '' ? absint( $parsed['formId'] ) : absint( $entry->form_id );
 
@@ -444,16 +460,17 @@ function adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map ) {
 
     adfoin_wpformsac_action_log(
         $record,
-        __( 'WPForms entry updated successfully.', 'advanced-form-integration' ),
+        __( 'WPForms entry updated successfully.', 'advanced-form-integration' ) . adfoin_wpformsac_ignored_note( $ignored ),
         array(
             'entry_id' => $entry_id,
             'form_id'  => $form_id,
+            'ignored'  => $ignored,
         ),
         true
     );
 }
 
-function adfoin_wpformsac_action_add_note( $record, $parsed ) {
+function adfoin_wpformsac_action_add_note( $record, $parsed, $field_data = array() ) {
     $entry_id = isset( $parsed['entryId'] ) ? absint( $parsed['entryId'] ) : 0;
     $note     = isset( $parsed['entryNote'] ) ? $parsed['entryNote'] : '';
 
@@ -475,6 +492,11 @@ function adfoin_wpformsac_action_add_note( $record, $parsed ) {
         return;
     }
 
+    if ( adfoin_any_form_controlled( $field_data, array( 'entryId' ) ) && ! adfoin_wpformsac_may_change_entry( $entry, $record, $parsed ) ) {
+        adfoin_wpformsac_action_log( $record, __( 'Not added: the entry does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id ), false );
+        return;
+    }
+
     $note_result = adfoin_wpformsac_maybe_add_note( $entry_id, absint( $entry->form_id ), $note );
 
     if ( is_wp_error( $note_result ) ) {
@@ -490,6 +512,54 @@ function adfoin_wpformsac_action_add_note( $record, $parsed ) {
         ),
         true
     );
+}
+
+/**
+ * Whether the submitter may manage any WPForms entry.
+ */
+function adfoin_wpformsac_is_trusted() {
+    return current_user_can( 'wpforms_edit_entries_others_forms' ) || current_user_can( 'manage_options' );
+}
+
+/**
+ * An existing entry may be changed only by the logged-in user who submitted
+ * it, or by a trusted submitter.
+ */
+function adfoin_wpformsac_may_change_entry( $entry, $record, $parsed ) {
+    $owner   = isset( $entry->user_id ) ? (int) $entry->user_id : 0;
+    $allowed = adfoin_wpformsac_is_trusted() || ( $owner > 0 && get_current_user_id() === $owner );
+    $id      = isset( $entry->entry_id ) ? (int) $entry->entry_id : 0;
+
+    return adfoin_may_change_existing_record( $allowed, 'wpformsac', $id, $record, $parsed );
+}
+
+/**
+ * Drops entry values a visitor must not decide when they came from the form:
+ * the entry status, and a user ID other than the logged-in submitter.
+ * Returns the ignored keys.
+ */
+function adfoin_wpformsac_strip_untrusted( &$parsed, $field_data, $record ) {
+    $ignored = adfoin_strip_form_controlled( $parsed, $field_data, array( 'entryStatus' ), adfoin_wpformsac_is_trusted() );
+
+    if ( isset( $parsed['userId'] ) && '' !== $parsed['userId']
+        && ! adfoin_form_user_allowed( absint( $parsed['userId'] ), $field_data, 'userId', 'wpformsac', 'manage_options', $record, $parsed ) ) {
+        unset( $parsed['userId'] );
+        $ignored[] = 'userId';
+    }
+
+    return $ignored;
+}
+
+/**
+ * Log suffix naming form values that were ignored.
+ */
+function adfoin_wpformsac_ignored_note( $ignored ) {
+    if ( empty( $ignored ) ) {
+        return '';
+    }
+
+    /* translators: %s: comma-separated field keys */
+    return ' ' . sprintf( __( 'Ignored form values (allowed only when a logged-in admin submits): %s.', 'advanced-form-integration' ), implode( ', ', array_unique( $ignored ) ) );
 }
 
 function adfoin_wpformsac_get_form_data( $form_id ) {

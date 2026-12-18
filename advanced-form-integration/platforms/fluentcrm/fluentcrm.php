@@ -144,7 +144,7 @@ function adfoin_get_fluentcrm_fields() {
             array( 'key' => 'ip', 'value' => 'IP Address', 'description' => '' ),
             array( 'key' => 'source', 'value' => 'Source', 'description' => '' ),
             array( 'key' => 'avatar', 'value' => 'Avatar', 'description' => '' ),
-            array( 'key' => 'status', 'value' => 'Status', 'description' => '' ),
+            array( 'key' => 'status', 'value' => 'Status', 'description' => __( 'Ignored when taken from the form unless a logged-in admin submits it.', 'advanced-form-integration' ) ),
             array( 'key' => 'tags', 'value' => 'Tag IDs', 'description' => implode( ',', $tags ) )
         );
 
@@ -159,16 +159,16 @@ function adfoin_get_fluentcrm_fields() {
 
     } else if( $task == 'removeContact' ) {
         $fields = array(
-            array( 'key' => 'email', 'value' => 'Email', 'description' => '' )
+            array( 'key' => 'email', 'value' => 'Email', 'description' => __( 'An email taken from the form must be the logged-in user\'s own.', 'advanced-form-integration' ) )
         );
     } else if( $task == 'addTag' ) {
         $fields = array(
             array( 'key' => 'email', 'value' => 'Email', 'description' => '' ),
-            array( 'key' => 'tags', 'value' => 'Tag IDs', 'description' => implode( ',', $tags ) )
+            array( 'key' => 'tags', 'value' => 'Tag IDs', 'description' => implode( ',', $tags ) . ' ' . __( 'Tag IDs taken from the form are only added to the logged-in user\'s own contact.', 'advanced-form-integration' ) )
         );
     } else if( $task == 'removeTag' ) {
         $fields = array(
-            array( 'key' => 'email', 'value' => 'Email', 'description' => '' ),
+            array( 'key' => 'email', 'value' => 'Email', 'description' => __( 'An email taken from the form must be the logged-in user\'s own.', 'advanced-form-integration' ) ),
             array( 'key' => 'tags', 'value' => 'Tag IDs', 'description' => implode( ',', $tags ) )
         );
     }
@@ -291,33 +291,161 @@ function adfoin_fluentcrm_send_data( $record, $posted_data ) {
     $parsed_data['lists'] = array( $list_id );
 
     if( $task == 'addContact' ) {
-        adfoin_fluentcrm_add_contact( $parsed_data );
+        adfoin_fluentcrm_add_contact( $parsed_data, $data, $record );
     } else if( $task == 'removeContact' ) {
-        adfoin_fluentcrm_remove_contact( $parsed_data );
+        adfoin_fluentcrm_remove_contact( $parsed_data, $data, $record );
     } else if( $task == 'addTag' ) {
-        adfoin_fluentcrm_add_tag( $parsed_data );
+        adfoin_fluentcrm_add_tag( $parsed_data, $data, $record );
     } else if( $task == 'removeTag' ) {
-        adfoin_fluentcrm_remove_tag( $parsed_data );
+        adfoin_fluentcrm_remove_tag( $parsed_data, $data, $record );
     }
 
     return;
 }
 
-function adfoin_fluentcrm_add_contact( $data ) {
-    $return = FluentCrmApi('contacts')->createOrUpdate( $data, false, false );
+/**
+ * Whether the submitter is trusted to change any contact from the form.
+ *
+ * @param array $record Integration record.
+ * @param array $data   Parsed values.
+ * @return bool
+ */
+function adfoin_fluentcrm_is_trusted( $record = array(), $data = array() ) {
+    /**
+     * Filter whether the submitter may change any FluentCRM contact from the form.
+     *
+     * @param bool  $trusted Default: logged-in user with manage_options.
+     * @param array $record  Integration record.
+     * @param array $data    Parsed values.
+     */
+    return (bool) apply_filters( 'adfoin_fluentcrm_trusted_submitter', current_user_can( 'manage_options' ), $record, $data );
 }
 
-function adfoin_fluentcrm_remove_contact( $data ) {
-    $subscriber = FluentCrm\App\Models\Subscriber::where( 'email', $data['email'] )->first();
+/**
+ * Whether the submitter may change an existing contact: the contact is the
+ * logged-in user (same email or linked WP user), the email was typed in by
+ * the admin, or the submitter is trusted.
+ *
+ * @param object $subscriber FluentCRM subscriber.
+ * @param array  $field_data Saved field mapping.
+ * @param array  $record     Integration record.
+ * @param array  $data       Parsed values.
+ * @return bool
+ */
+function adfoin_fluentcrm_may_change_contact( $subscriber, $field_data, $record, $data ) {
+    $allowed = ! adfoin_field_is_form_controlled( $field_data, 'email' ) || adfoin_fluentcrm_is_trusted( $record, $data );
+
+    if ( ! $allowed && is_user_logged_in() ) {
+        $current = wp_get_current_user();
+        $allowed = ( ! empty( $subscriber->user_id ) && (int) $subscriber->user_id === (int) $current->ID )
+            || ( ! empty( $subscriber->email ) && 0 === strcasecmp( (string) $subscriber->email, (string) $current->user_email ) );
+    }
+
+    return adfoin_may_change_existing_record( $allowed, 'fluentcrm', isset( $subscriber->id ) ? (int) $subscriber->id : 0, $record, $data );
+}
+
+/**
+ * Finds the subscriber for a task, logging when it is missing.
+ *
+ * @param array  $data   Parsed values.
+ * @param array  $record Integration record.
+ * @param string $task   Task slug.
+ * @return object|null
+ */
+function adfoin_fluentcrm_find_subscriber( $data, $record, $task ) {
+    $subscriber = empty( $data['email'] ) ? null : FluentCrm\App\Models\Subscriber::where( 'email', $data['email'] )->first();
+
+    if ( ! $subscriber ) {
+        adfoin_log_skipped_action( $record, 'fluentcrm', __( 'Not updated: no FluentCRM contact exists with this email.', 'advanced-form-integration' ), array( 'task' => $task ) );
+    }
+
+    return $subscriber;
+}
+
+function adfoin_fluentcrm_add_contact( $data, $field_data = array(), $record = array() ) {
+    // A visitor must not set the subscription status (e.g. unsubscribe someone).
+    $ignored = adfoin_strip_form_controlled( $data, $field_data, array( 'status' ), adfoin_fluentcrm_is_trusted( $record, $data ) );
+
+    // Existing contact that isn't the submitter's: don't let form values add
+    // tags/lists or overwrite their details. Admin-fixed tags/lists still apply.
+    $existing = empty( $data['email'] ) ? null : FluentCrm\App\Models\Subscriber::where( 'email', $data['email'] )->first();
+
+    if ( $existing && ! adfoin_fluentcrm_may_change_contact( $existing, $field_data, $record, $data ) ) {
+        $ignored = array_merge( $ignored, adfoin_strip_form_controlled( $data, $field_data, array( 'tags', 'lists' ), false ) );
+
+        foreach ( array_keys( $data ) as $key ) {
+            if ( ! in_array( $key, array( 'email', 'tags', 'lists' ), true ) ) {
+                unset( $data[ $key ] );
+            }
+        }
+
+        $ignored[] = 'profile fields (existing contact)';
+    }
+
+    $return = FluentCrmApi('contacts')->createOrUpdate( $data, false, false );
+
+    if ( ! empty( $ignored ) && ! empty( $record ) ) {
+        $message = sprintf(
+            /* translators: %s: comma-separated field keys */
+            __( 'Contact saved. Ignored form values for %s (only a logged-in admin may set them from the form).', 'advanced-form-integration' ),
+            implode( ', ', $ignored )
+        );
+
+        adfoin_add_to_log(
+            array(
+                'response' => array( 'code' => 200, 'message' => $message ),
+                'body'     => wp_json_encode( array( 'ignored' => $ignored, 'message' => $message ) ),
+            ),
+            'fluentcrm',
+            array( 'method' => 'LOCAL', 'body' => $data ),
+            $record
+        );
+    }
+}
+
+function adfoin_fluentcrm_remove_contact( $data, $field_data = array(), $record = array() ) {
+    $subscriber = adfoin_fluentcrm_find_subscriber( $data, $record, 'removeContact' );
+
+    if ( ! $subscriber ) {
+        return;
+    }
+
+    if ( ! adfoin_fluentcrm_may_change_contact( $subscriber, $field_data, $record, $data ) ) {
+        adfoin_log_skipped_action( $record, 'fluentcrm', __( 'Not updated: the contact does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'task' => 'removeContact' ) );
+        return;
+    }
+
     $return = $subscriber->detachLists( $data['lists'] );
 }
 
-function adfoin_fluentcrm_add_tag( $data ) {
-    $subscriber = FluentCrm\App\Models\Subscriber::where( 'email', $data['email'] )->first();
+function adfoin_fluentcrm_add_tag( $data, $field_data = array(), $record = array() ) {
+    $subscriber = adfoin_fluentcrm_find_subscriber( $data, $record, 'addTag' );
+
+    if ( ! $subscriber || empty( $data['tags'] ) ) {
+        return;
+    }
+
+    // Admin-chosen tags on an existing contact are fine (normal re-submission);
+    // tag IDs taken from the form are only applied to the submitter's own contact.
+    if ( adfoin_field_is_form_controlled( $field_data, 'tags' ) && ! adfoin_fluentcrm_may_change_contact( $subscriber, $field_data, $record, $data ) ) {
+        adfoin_log_skipped_action( $record, 'fluentcrm', __( 'Not updated: tag IDs taken from the form can only be added to the contact of the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'task' => 'addTag' ) );
+        return;
+    }
+
     $return = $subscriber->attachTags( $data['tags'] );
 }
 
-function adfoin_fluentcrm_remove_tag( $data ) {
-    $subscriber = FluentCrm\App\Models\Subscriber::where( 'email', $data['email'] )->first();
+function adfoin_fluentcrm_remove_tag( $data, $field_data = array(), $record = array() ) {
+    $subscriber = adfoin_fluentcrm_find_subscriber( $data, $record, 'removeTag' );
+
+    if ( ! $subscriber || empty( $data['tags'] ) ) {
+        return;
+    }
+
+    if ( ! adfoin_fluentcrm_may_change_contact( $subscriber, $field_data, $record, $data ) ) {
+        adfoin_log_skipped_action( $record, 'fluentcrm', __( 'Not updated: the contact does not belong to the logged-in user who submitted the form.', 'advanced-form-integration' ), array( 'task' => 'removeTag' ) );
+        return;
+    }
+
     $return = $subscriber->detachTags( $data['tags'] );
 }

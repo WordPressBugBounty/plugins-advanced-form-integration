@@ -48,6 +48,21 @@ function adfoin_propertyhive_action_fields() {
                 </td>
             </tr>
 
+            <tr valign="top" v-if="action.task == 'add_property'">
+                <td scope="row-title">
+                    <label for="tablecell">
+                        <?php esc_attr_e( 'Listing status', 'advanced-form-integration' ); ?>
+                    </label>
+                </td>
+                <td>
+                    <select name="fieldData[listing_status]" v-model="fielddata.listing_status">
+                        <option value=""><?php esc_html_e( 'Published', 'advanced-form-integration' ); ?></option>
+                        <option value="pending"><?php esc_html_e( 'Pending review', 'advanced-form-integration' ); ?></option>
+                    </select>
+                    <p class="description"><?php esc_html_e( 'Choose Pending review to approve listings submitted from public forms before they go live.', 'advanced-form-integration' ); ?></p>
+                </td>
+            </tr>
+
             <editable-field v-for="field in fields" v-bind:key="field.value" v-bind:field="field" v-bind:trigger="trigger" v-bind:action="action" v-bind:fielddata="fielddata"></editable-field>
         </table>
     </script>
@@ -103,6 +118,9 @@ function adfoin_propertyhive_send_data( $record, $posted_data ) {
         return;
     }
 
+    $listing_status = adfoin_propertyhive_listing_status( $field_data );
+    unset( $field_data['listing_status'] );
+
     $prepared_data = array();
 
     foreach ( $field_data as $key => $value ) {
@@ -131,7 +149,7 @@ function adfoin_propertyhive_send_data( $record, $posted_data ) {
                 'post_type'    => 'property',
                 'post_title'   => $prepared_data['title'],
                 'post_content' => isset( $prepared_data['description'] ) ? $prepared_data['description'] : '',
-                'post_status'  => 'publish',
+                'post_status'  => $listing_status,
             )
         );
 
@@ -172,4 +190,22 @@ function adfoin_propertyhive_send_data( $record, $posted_data ) {
     );
 
     adfoin_add_to_log( $log_response, 'propertyhive', $log_args, $record );
+}
+
+/**
+ * Post status for new listings from the admin's "Listing status" setting.
+ * Only publish, pending and draft are accepted; anything else publishes
+ * (the behaviour before this setting existed).
+ *
+ * @param array $field_data Saved field mapping.
+ * @return string
+ */
+function adfoin_propertyhive_listing_status( $field_data ) {
+    $status = isset( $field_data['listing_status'] ) ? sanitize_key( $field_data['listing_status'] ) : '';
+
+    if ( ! in_array( $status, array( 'publish', 'pending', 'draft' ), true ) ) {
+        $status = 'publish';
+    }
+
+    return $status;
 }

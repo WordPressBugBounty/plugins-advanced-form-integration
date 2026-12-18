@@ -214,6 +214,22 @@ function adfoin_fluentsupport_send_data($record, $posted_data) {
             return new WP_Error('PLUGIN_NOT_ACTIVE', __('Fluent Support plugin is not active or installed.', 'advanced-form-integration'));
         }
 
+        // A form-supplied email that belongs to a customer linked to a WP
+        // account may only file tickets as that account's logged-in owner.
+        if ( adfoin_field_is_form_controlled( $data, 'email' ) && ! adfoin_fluentsupport_is_trusted() ) {
+            $linked_user_id = adfoin_fluentsupport_linked_user_id( $email );
+
+            if ( $linked_user_id && adfoin_is_staff_account( $linked_user_id ) && ! adfoin_may_act_on_existing_user( $linked_user_id, 'fluentsupport', $record, array( 'email' => $email ) ) ) {
+                adfoin_log_skipped_action(
+                    $record,
+                    'fluentsupport',
+                    __( 'Not created: this email belongs to a staff account; tickets for staff accounts must be submitted while logged in as that user.', 'advanced-form-integration' ),
+                    array( 'email' => $email )
+                );
+                return;
+            }
+        }
+
         // if (!function_exists('adfoin_fluentsupport_get_or_create_customer')) {
         //     return new WP_Error('FUNCTION_NOT_FOUND', __('Required function adfoin_fluentsupport_get_or_create_customer does not exist.', 'advanced-form-integration'));
         // }
@@ -247,6 +263,40 @@ function adfoin_fluentsupport_send_data($record, $posted_data) {
     }
 
     return;
+}
+
+/**
+ * Whether the logged-in submitter may file tickets for other customers.
+ *
+ * @return bool
+ */
+function adfoin_fluentsupport_is_trusted() {
+    return is_user_logged_in() && current_user_can( 'manage_options' );
+}
+
+/**
+ * WordPress user ID linked to the Fluent Support customer (or the WP account)
+ * with this email; 0 for guest customers and unknown emails.
+ *
+ * @param string $email Customer email.
+ * @return int
+ */
+function adfoin_fluentsupport_linked_user_id( $email ) {
+    $user_id = 0;
+
+    if ( class_exists( '\FluentSupport\App\Models\Customer' ) ) {
+        $customer = \FluentSupport\App\Models\Customer::where( 'email', $email )->first();
+        if ( $customer && ! empty( $customer->user_id ) ) {
+            $user_id = (int) $customer->user_id;
+        }
+    }
+
+    if ( ! $user_id && is_email( $email ) ) {
+        $wp_user = get_user_by( 'email', $email );
+        $user_id = $wp_user ? (int) $wp_user->ID : 0;
+    }
+
+    return $user_id;
 }
 
 function adfoin_fluentsupport_get_or_create_customer($email, $first_name, $last_name) {

@@ -65,12 +65,42 @@ function adfoin_appointmenthourbooking_send_data( $record, $posted_data ) {
         return;
     }
 
+    $trusted = current_user_can( 'manage_options' );
+
+    /**
+     * Filter whether the submitter may set the calendar, price and status from the form.
+     *
+     * @param bool  $trusted     Default: logged-in user with manage_options.
+     * @param array $record      Integration record.
+     * @param array $posted_data Submitted form data.
+     */
+    $trusted = (bool) apply_filters( 'adfoin_appointmenthourbooking_trusted_submitter', $trusted, $record, $posted_data );
+
+    if ( ! $trusted && adfoin_field_is_form_controlled( $field_data, 'calendar_id' ) ) {
+        adfoin_appointmenthourbooking_log( $record, array(
+            'success' => false,
+            'skipped' => true,
+            'message' => __( 'Not created: the calendar ID must be entered in the integration settings; it can only be taken from the form when a logged-in admin submits it.', 'advanced-form-integration' ),
+        ), array() );
+        return;
+    }
+
+    // A visitor must not choose the price or the booking status.
+    $ignored = array();
+
+    foreach ( array( 'service_price', 'status' ) as $restricted_key ) {
+        if ( ! $trusted && adfoin_field_is_form_controlled( $field_data, $restricted_key ) ) {
+            unset( $field_data[ $restricted_key ] );
+            $ignored[] = $restricted_key;
+        }
+    }
+
     $calendar_id = ! empty( $field_data['calendar_id'] ) ? adfoin_get_parsed_values( $field_data['calendar_id'], $posted_data ) : '';
     if ( empty( $calendar_id ) ) {
         adfoin_appointmenthourbooking_log( $record, array(
             'success' => false,
             'message' => __( 'Calendar ID is required to create a booking.', 'advanced-form-integration' ),
-        ), array() );
+        ), array(), $ignored );
         return;
     }
 
@@ -100,7 +130,7 @@ function adfoin_appointmenthourbooking_send_data( $record, $posted_data ) {
         adfoin_appointmenthourbooking_log( $record, array(
             'success' => false,
             'message' => __( 'Valid booking date, start time, and end time are required (expected format YYYY-MM-DD and HH:MM).', 'advanced-form-integration' ),
-        ), array() );
+        ), array(), $ignored );
         return;
     }
 
@@ -201,7 +231,7 @@ function adfoin_appointmenthourbooking_send_data( $record, $posted_data ) {
         adfoin_appointmenthourbooking_log( $record, array(
             'success' => false,
             'message' => __( 'Selected slot is no longer available.', 'advanced-form-integration' ),
-        ), $params );
+        ), $params, $ignored );
         return;
     }
 
@@ -238,7 +268,7 @@ function adfoin_appointmenthourbooking_send_data( $record, $posted_data ) {
         adfoin_appointmenthourbooking_log( $record, array(
             'success' => false,
             'message' => __( 'Failed to save booking in database.', 'advanced-form-integration' ),
-        ), $params );
+        ), $params, $ignored );
         return;
     }
 
@@ -263,7 +293,7 @@ function adfoin_appointmenthourbooking_send_data( $record, $posted_data ) {
         'success' => true,
         'message' => __( 'Booking created successfully.', 'advanced-form-integration' ),
         'id'      => $item_number,
-    ), $params );
+    ), $params, $ignored );
 }
 
 function adfoin_appointmenthourbooking_guess_service_details( $form_structure, $service_field, $service_index, $service_name, $service_duration, $service_price, $service_sid ) {
@@ -330,7 +360,16 @@ function adfoin_appointmenthourbooking_parse_time( $time_str ) {
     return date( 'H:i', $timestamp );
 }
 
-function adfoin_appointmenthourbooking_log( $record, $response_body, $request_payload ) {
+function adfoin_appointmenthourbooking_log( $record, $response_body, $request_payload, $ignored = array() ) {
+    if ( ! empty( $ignored ) ) {
+        $response_body['ignored'] = $ignored;
+        $response_body['message'] = ( isset( $response_body['message'] ) ? $response_body['message'] . ' ' : '' ) . sprintf(
+            /* translators: %s: comma-separated field keys */
+            __( 'Ignored form values for %s (only a logged-in admin may set them from the form).', 'advanced-form-integration' ),
+            implode( ', ', $ignored )
+        );
+    }
+
     $log_response = array(
         'response' => array(
             'code'    => ! empty( $response_body['success'] ) ? 200 : 400,
