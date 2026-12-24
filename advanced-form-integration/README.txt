@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.2
-Stable tag: 2.13.4
+Stable tag: 2.13.5
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,11 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.5 [2026-12-24] =
+
+* [New] **Divi 5** - Contact forms built in Divi 5 or migrated from Divi 4 are now supported, including forms in Theme Builder headers, bodies and footers. Divi 4 forms keep working.
+* [Fixed] **Divi** - Some published Divi contact forms were missing from the form list.
 
 = 2.13.3 [2026-12-16] =
 

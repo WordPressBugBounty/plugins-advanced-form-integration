@@ -1,5 +1,157 @@
 <?php
 
+/**
+ * Read a desktop value from Divi 5 module attributes.
+ *
+ * @param array $attrs Module attributes.
+ * @param array $path  Keys leading to the responsive value.
+ * @return string
+ */
+function adfoin_diviform_get_block_value( $attrs, $path ) {
+    foreach ( array_merge( $path, array( 'desktop', 'value' ) ) as $key ) {
+        if ( ! is_array( $attrs ) || ! isset( $attrs[$key] ) ) {
+            return '';
+        }
+
+        $attrs = $attrs[$key];
+    }
+
+    return is_scalar( $attrs ) ? trim( (string) $attrs ) : '';
+}
+
+/**
+ * Collect all blocks with the given name, at any depth.
+ *
+ * @param array  $blocks Parsed blocks.
+ * @param string $name   Block name.
+ * @return array
+ */
+function adfoin_diviform_find_blocks( $blocks, $name ) {
+    $found = array();
+
+    foreach ( $blocks as $block ) {
+        if ( $name === $block['blockName'] ) {
+            $found[] = $block;
+        }
+
+        if ( ! empty( $block['innerBlocks'] ) ) {
+            $found = array_merge( $found, adfoin_diviform_find_blocks( $block['innerBlocks'], $name ) );
+        }
+    }
+
+    return $found;
+}
+
+/**
+ * Get the Divi 5 contact forms saved in a post, keyed by unique ID.
+ *
+ * A form without a saved unique ID is keyed 'noid'. It is only returned when it is
+ * the only such form in the post, otherwise submissions could not be told apart.
+ *
+ * @param string $content Post content.
+ * @return array Form blocks.
+ */
+function adfoin_diviform_get_block_forms( $content ) {
+    if ( false === strpos( $content, 'wp:divi/contact-form' ) ) {
+        return array();
+    }
+
+    $forms = array();
+    $no_id = array();
+
+    foreach ( adfoin_diviform_find_blocks( parse_blocks( $content ), 'divi/contact-form' ) as $block ) {
+        $unique_id = adfoin_diviform_get_block_value( $block['attrs'], array( 'module', 'advanced', 'uniqueId' ) );
+
+        if ( '' === $unique_id ) {
+            $no_id[] = $block;
+        } else {
+            $forms[$unique_id] = $block;
+        }
+    }
+
+    if ( 1 === count( $no_id ) ) {
+        $forms['noid'] = $no_id[0];
+    }
+
+    return $forms;
+}
+
+/**
+ * Get Divi 5 forms of a post as form ID => label.
+ *
+ * @param int    $post_id Post ID.
+ * @param string $content Post content.
+ * @return array
+ */
+function adfoin_diviform_get_block_form_options( $post_id, $content ) {
+    $options = array();
+    $postfix = 0;
+
+    foreach ( adfoin_diviform_get_block_forms( $content ) as $unique_id => $block ) {
+        $title = adfoin_diviform_get_block_value( $block['attrs'], array( 'title', 'innerContent' ) );
+        $title = '' !== $title ? $title : 'Untitled Form';
+
+        $options[$post_id . '_' . $unique_id . '_' . $postfix] = sprintf( 'Post ID: %s - %s', $post_id, $title );
+        $postfix++;
+    }
+
+    return $options;
+}
+
+/**
+ * Split a "<post id>_<unique id>_<number>" form ID.
+ *
+ * @param string $form_id Form ID.
+ * @return array Post ID and unique ID.
+ */
+function adfoin_diviform_parse_form_id( $form_id ) {
+    if ( ! preg_match( '/^(\d+)_(.+)_\d*$/', (string) $form_id, $matches ) ) {
+        return array( 0, '' );
+    }
+
+    return array( (int) $matches[1], $matches[2] );
+}
+
+/**
+ * Find saved integrations for a Divi 5 submission.
+ *
+ * Matches on post and unique ID, not on the form number, which depends on render order.
+ *
+ * @param array $records   Active Divi integrations.
+ * @param int   $post_id   Submitted post ID.
+ * @param string $unique_id Submitted form unique ID.
+ * @return array
+ */
+function adfoin_diviform_match_block_records( $records, $post_id, $unique_id ) {
+    $matched      = array();
+    $layout_types = array( 'et_header_layout', 'et_body_layout', 'et_footer_layout' );
+
+    foreach ( $records as $record ) {
+        list( $record_post_id, $record_unique_id ) = adfoin_diviform_parse_form_id( $record['form_id'] );
+
+        if ( ! $record_post_id ) {
+            continue;
+        }
+
+        // Theme Builder forms can be submitted from any page that uses the layout.
+        $same_post = $record_post_id === $post_id;
+        $is_layout = in_array( get_post_type( $record_post_id ), $layout_types, true );
+
+        if ( 'noid' === $record_unique_id ) {
+            // Divi generates an ID at runtime, so accept only IDs not saved on this post.
+            $forms = $same_post ? adfoin_diviform_get_block_forms( (string) get_post_field( 'post_content', $post_id ) ) : array();
+
+            if ( isset( $forms['noid'] ) && ! isset( $forms[$unique_id] ) && ! wp_is_uuid( $unique_id ) ) {
+                $matched[] = $record;
+            }
+        } elseif ( $record_unique_id === $unique_id && ( $same_post || $is_layout ) ) {
+            $matched[] = $record;
+        }
+    }
+
+    return $matched;
+}
+
 // Get forms list
 function adfoin_diviform_get_forms( $form_provider ) {
 
@@ -9,11 +161,15 @@ function adfoin_diviform_get_forms( $form_provider ) {
 
     global $wpdb;
 
+    // Divi 4 stores modules as shortcodes, Divi 5 as blocks.
     $posts = $wpdb->get_results(
         $wpdb->prepare(
             "SELECT ID, post_title, post_content FROM $wpdb->posts
-                LEFT JOIN $wpdb->postmeta ON ($wpdb->posts.ID = $wpdb->postmeta.post_id)
-                    WHERE $wpdb->posts.post_status = 'publish' AND ($wpdb->posts.post_type = 'post' OR $wpdb->posts.post_type = 'page' OR $wpdb->posts.post_type = 'et_footer_layout' OR $wpdb->posts.post_type = 'et_header_layout' OR $wpdb->posts.post_type ='et_body_layout') AND $wpdb->postmeta.meta_key = '_et_pb_ab_current_shortcode'"
+                WHERE post_status = 'publish'
+                    AND post_type IN ( 'post', 'page', 'et_footer_layout', 'et_header_layout', 'et_body_layout' )
+                    AND ( post_content LIKE %s OR post_content LIKE %s )",
+            '%' . $wpdb->esc_like( '[et_pb_contact_form' ) . '%',
+            '%' . $wpdb->esc_like( 'wp:divi/contact-form' ) . '%'
         )
     );
 
@@ -50,6 +206,8 @@ function adfoin_diviform_get_forms( $form_provider ) {
                 $postfix++;
             }
         }
+
+        $all_forms = $all_forms + adfoin_diviform_get_block_form_options( $post->ID, $post->post_content );
     }
 
     return $all_forms;
@@ -77,6 +235,25 @@ function adfoin_diviform_get_form_fields( $form_provider, $form_id ) {
     $content_array = explode('][', $post_content);
 
     $fields = array();
+
+    // Divi 5: only the fields inside the selected form.
+    $block_forms     = adfoin_diviform_get_block_forms( $post_content );
+    $block_unique_id = adfoin_diviform_parse_form_id( $form_id )[1];
+
+    if ( isset( $block_forms[$block_unique_id] ) ) {
+        $content_array = array();
+
+        foreach ( adfoin_diviform_find_blocks( $block_forms[$block_unique_id]['innerBlocks'], 'divi/contact-field' ) as $block ) {
+            $block_field_id = adfoin_diviform_get_block_value( $block['attrs'], array( 'fieldItem', 'advanced', 'id' ) );
+            $block_title    = adfoin_diviform_get_block_value( $block['attrs'], array( 'fieldItem', 'innerContent' ) );
+
+            if ( '' === $block_field_id ) {
+                continue;
+            }
+
+            $fields[strtolower( $block_field_id )] = '' !== $block_title ? $block_title : 'Untitled Field';
+        }
+    }
 
     foreach ( $content_array as $line ) {
         $line_array = explode( ' ', $line );
@@ -126,9 +303,25 @@ add_action( 'et_pb_contact_form_submit', 'adfoin_diviform_submission', 10, 3 );
 
 function adfoin_diviform_submission( $et_pb_contact_form_submit, $et_contact_error, $contact_form_info ) {
 
-    $form_id = $contact_form_info['post_id'] . '_' . $contact_form_info['contact_form_unique_id'] . '_' . $contact_form_info['contact_form_number'];
+    $is_divi_5   = isset( $contact_form_info['module_slug'] ) && 'divi/contact-form' === $contact_form_info['module_slug'];
     $integration = new Advanced_Form_Integration_Integration();
-    $saved_records = $integration->get_by_trigger( 'diviform', $form_id );
+
+    if ( $is_divi_5 ) {
+        $has_error = is_wp_error( $et_contact_error ) ? $et_contact_error->has_errors() : ! empty( $et_contact_error );
+
+        if ( $has_error ) {
+            return;
+        }
+
+        $post_id       = isset( $contact_form_info['post_id'] ) ? (int) $contact_form_info['post_id'] : 0;
+        $unique_id     = isset( $contact_form_info['contact_form_unique_id'] ) ? (string) $contact_form_info['contact_form_unique_id'] : '';
+        $form_number   = isset( $contact_form_info['contact_form_number'] ) ? $contact_form_info['contact_form_number'] : 0;
+        $form_id       = $post_id . '_' . $unique_id . '_' . $form_number;
+        $saved_records = adfoin_diviform_match_block_records( $integration->get_by_trigger( 'diviform' ), $post_id, $unique_id );
+    } else {
+        $form_id = $contact_form_info['post_id'] . '_' . $contact_form_info['contact_form_unique_id'] . '_' . $contact_form_info['contact_form_number'];
+        $saved_records = $integration->get_by_trigger( 'diviform', $form_id );
+    }
 
     if( empty( $saved_records ) ) {
         return;
@@ -140,7 +333,9 @@ function adfoin_diviform_submission( $et_pb_contact_form_submit, $et_contact_err
 
     if( is_array( $et_pb_contact_form_submit ) ) {
         foreach( $et_pb_contact_form_submit as $key => $value ) {
-            $posted_data[$key] = $value['value'];
+            // The field list uses lowercase IDs.
+            $key = $is_divi_5 ? strtolower( $key ) : $key;
+            $posted_data[$key] = isset( $value['value'] ) ? $value['value'] : '';
         }
     }
 
