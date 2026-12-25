@@ -77,21 +77,45 @@ function adfoin_diviform_get_block_forms( $content ) {
 }
 
 /**
+ * Whether forms in a post type can be submitted from other pages: Theme Builder
+ * layouts and Divi Library items, which hold Divi 5 global components.
+ *
+ * @param string $post_type Post type.
+ * @return bool
+ */
+function adfoin_diviform_is_shared_post_type( $post_type ) {
+    return in_array( $post_type, array( 'et_header_layout', 'et_body_layout', 'et_footer_layout', 'et_pb_layout' ), true );
+}
+
+/**
  * Get Divi 5 forms of a post as form ID => label.
  *
- * @param int    $post_id Post ID.
- * @param string $content Post content.
+ * @param int    $post_id   Post ID.
+ * @param string $content   Post content.
+ * @param string $post_type Post type.
  * @return array
  */
-function adfoin_diviform_get_block_form_options( $post_id, $content ) {
-    $options = array();
-    $postfix = 0;
+function adfoin_diviform_get_block_form_options( $post_id, $content, $post_type ) {
+    $options   = array();
+    $postfix   = 0;
+    $is_global = 'et_pb_layout' === $post_type;
 
     foreach ( adfoin_diviform_get_block_forms( $content ) as $unique_id => $block ) {
         $title = adfoin_diviform_get_block_value( $block['attrs'], array( 'title', 'innerContent' ) );
-        $title = '' !== $title ? $title : 'Untitled Form';
 
-        $options[$post_id . '_' . $unique_id . '_' . $postfix] = sprintf( 'Post ID: %s - %s', $post_id, $title );
+        // Without a saved ID, a shared form can't be recognized on other pages.
+        if ( 'noid' === $unique_id && adfoin_diviform_is_shared_post_type( $post_type ) ) {
+            continue;
+        }
+
+        if ( '' === $title && $is_global ) {
+            $title = get_the_title( $post_id );
+        }
+
+        $title = '' !== $title ? $title : 'Untitled Form';
+        $label = $is_global ? 'Global Form ID: %s - %s' : 'Post ID: %s - %s';
+
+        $options[$post_id . '_' . $unique_id . '_' . $postfix] = sprintf( $label, $post_id, $title );
         $postfix++;
     }
 
@@ -116,6 +140,7 @@ function adfoin_diviform_parse_form_id( $form_id ) {
  * Find saved integrations for a Divi 5 submission.
  *
  * Matches on post and unique ID, not on the form number, which depends on render order.
+ * Integrations of the submitted page take precedence over those of shared forms.
  *
  * @param array $records   Active Divi integrations.
  * @param int   $post_id   Submitted post ID.
@@ -123,8 +148,8 @@ function adfoin_diviform_parse_form_id( $form_id ) {
  * @return array
  */
 function adfoin_diviform_match_block_records( $records, $post_id, $unique_id ) {
-    $matched      = array();
-    $layout_types = array( 'et_header_layout', 'et_body_layout', 'et_footer_layout' );
+    $matched = array();
+    $shared  = array();
 
     foreach ( $records as $record ) {
         list( $record_post_id, $record_unique_id ) = adfoin_diviform_parse_form_id( $record['form_id'] );
@@ -133,9 +158,7 @@ function adfoin_diviform_match_block_records( $records, $post_id, $unique_id ) {
             continue;
         }
 
-        // Theme Builder forms can be submitted from any page that uses the layout.
         $same_post = $record_post_id === $post_id;
-        $is_layout = in_array( get_post_type( $record_post_id ), $layout_types, true );
 
         if ( 'noid' === $record_unique_id ) {
             // Divi generates an ID at runtime, so accept only IDs not saved on this post.
@@ -144,12 +167,16 @@ function adfoin_diviform_match_block_records( $records, $post_id, $unique_id ) {
             if ( isset( $forms['noid'] ) && ! isset( $forms[$unique_id] ) && ! wp_is_uuid( $unique_id ) ) {
                 $matched[] = $record;
             }
-        } elseif ( $record_unique_id === $unique_id && ( $same_post || $is_layout ) ) {
-            $matched[] = $record;
+        } elseif ( $record_unique_id === $unique_id ) {
+            if ( $same_post ) {
+                $matched[] = $record;
+            } elseif ( adfoin_diviform_is_shared_post_type( get_post_type( $record_post_id ) ) ) {
+                $shared[] = $record;
+            }
         }
     }
 
-    return $matched;
+    return $matched ? $matched : $shared;
 }
 
 // Get forms list
@@ -161,14 +188,25 @@ function adfoin_diviform_get_forms( $form_provider ) {
 
     global $wpdb;
 
-    // Divi 4 stores modules as shortcodes, Divi 5 as blocks.
+    // Divi 4 stores modules as shortcodes, Divi 5 as blocks. Library items only count when
+    // they are global. Checked in SQL as Divi does not register its taxonomies on this AJAX request.
     $posts = $wpdb->get_results(
         $wpdb->prepare(
-            "SELECT ID, post_title, post_content FROM $wpdb->posts
+            "SELECT ID, post_title, post_content, post_type FROM $wpdb->posts
                 WHERE post_status = 'publish'
-                    AND post_type IN ( 'post', 'page', 'et_footer_layout', 'et_header_layout', 'et_body_layout' )
-                    AND ( post_content LIKE %s OR post_content LIKE %s )",
+                    AND (
+                        ( post_type IN ( 'post', 'page', 'et_footer_layout', 'et_header_layout', 'et_body_layout' )
+                            AND ( post_content LIKE %s OR post_content LIKE %s ) )
+                        OR ( post_type = 'et_pb_layout' AND post_content LIKE %s
+                            AND EXISTS (
+                                SELECT 1 FROM $wpdb->term_relationships tr
+                                    INNER JOIN $wpdb->term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id
+                                    INNER JOIN $wpdb->terms t ON t.term_id = tt.term_id
+                                    WHERE tr.object_id = $wpdb->posts.ID AND tt.taxonomy = 'scope' AND t.slug = 'global'
+                            ) )
+                    )",
             '%' . $wpdb->esc_like( '[et_pb_contact_form' ) . '%',
+            '%' . $wpdb->esc_like( 'wp:divi/contact-form' ) . '%',
             '%' . $wpdb->esc_like( 'wp:divi/contact-form' ) . '%'
         )
     );
@@ -180,6 +218,11 @@ function adfoin_diviform_get_forms( $form_provider ) {
     $all_forms = array();
 
     foreach ( $posts as $post ) {
+        if ( 'et_pb_layout' === $post->post_type ) {
+            $all_forms = $all_forms + adfoin_diviform_get_block_form_options( $post->ID, $post->post_content, $post->post_type );
+            continue;
+        }
+
         $forms = array();
         $content_array = explode('][', $post->post_content);
 
@@ -207,7 +250,7 @@ function adfoin_diviform_get_forms( $form_provider ) {
             }
         }
 
-        $all_forms = $all_forms + adfoin_diviform_get_block_form_options( $post->ID, $post->post_content );
+        $all_forms = $all_forms + adfoin_diviform_get_block_form_options( $post->ID, $post->post_content, $post->post_type );
     }
 
     return $all_forms;
@@ -339,7 +382,9 @@ function adfoin_diviform_submission( $et_pb_contact_form_submit, $et_contact_err
         }
     }
 
-    $special_tag_values = adfoin_get_special_tags_values( $post );
+    // Inside Theme Builder layouts the global post is the layout, not the visited page.
+    $source_post        = $is_divi_5 && $post_id ? get_post( $post_id ) : null;
+    $special_tag_values = adfoin_get_special_tags_values( $source_post ? $source_post : $post );
 
     if( is_array( $posted_data ) && is_array( $special_tag_values ) ) {
         $posted_data = $posted_data + $special_tag_values;

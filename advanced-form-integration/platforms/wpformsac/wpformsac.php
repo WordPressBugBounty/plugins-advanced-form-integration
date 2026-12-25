@@ -415,9 +415,10 @@ function adfoin_wpformsac_action_update_entry( $record, $parsed, $field_map, $fi
         return;
     }
 
-    if ( isset( $parsed['formId'] ) && '' !== $parsed['formId'] && absint( $parsed['formId'] ) !== absint( $entry->form_id )
-        && adfoin_field_is_form_controlled( $field_data, 'formId' ) && ! adfoin_wpformsac_is_trusted() ) {
-        adfoin_wpformsac_action_log( $record, __( 'Not updated: a form ID taken from the form must match the entry\'s form unless a logged-in admin submits it.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id, 'form_id' => absint( $parsed['formId'] ) ), false );
+    // SECURITY: only entries of the form selected in the action settings are
+    // updated; an update never moves an entry to another form.
+    if ( isset( $parsed['formId'] ) && '' !== $parsed['formId'] && absint( $parsed['formId'] ) !== absint( $entry->form_id ) ) {
+        adfoin_wpformsac_action_log( $record, __( 'Not updated: the entry belongs to a different form than the one selected in this integration.', 'advanced-form-integration' ), array( 'entry_id' => $entry_id, 'entry_form_id' => absint( $entry->form_id ), 'form_id' => absint( $parsed['formId'] ) ), false );
         return;
     }
 

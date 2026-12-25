@@ -921,6 +921,12 @@ function adfoin_woocommerce_strip_submitted_amounts( $key, $json ) {
             if ( ! empty( $item['product_id'] ) || ! empty( $item['variation_id'] ) ) {
                 unset( $item['totals'] );
             }
+            // No negative custom lines: they would lower the order total.
+            foreach ( array( 'total', 'subtotal' ) as $amount_key ) {
+                if ( isset( $item['totals'][ $amount_key ] ) && floatval( $item['totals'][ $amount_key ] ) < 0 ) {
+                    continue 2;
+                }
+            }
             if ( isset( $item['quantity'] ) ) {
                 $item['quantity'] = max( 1, absint( $item['quantity'] ) );
             }

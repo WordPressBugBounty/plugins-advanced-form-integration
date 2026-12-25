@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.2
-Stable tag: 2.13.5
+Stable tag: 2.13.6
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,13 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.6 [2026-12-25] =
+
+* [Security] **WooCommerce** - "Create Order": order lines with a negative amount sent from the form are ignored, so they can no longer lower the order total.
+* [Security] **WPForms** - "Update Entry": an entry is only updated when it belongs to the form selected in the integration.
+* [New] **Divi 5** - Global contact forms are now supported: one integration covers every page that uses the form.
+* [Fixed] **Divi 5** - For forms in Theme Builder headers, bodies and footers, the _Post_URL, _Post_Title and _Post_ID tags now give the page the form was submitted from.
 
 = 2.13.5 [2026-12-24] =
 
