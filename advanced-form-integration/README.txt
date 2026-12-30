@@ -3,7 +3,7 @@ Contributors: afisupport, nasirahmed, freemius
 Tags: form integration, crm, webhooks, automation, contact form 7
 Requires at least: 3.0.1
 Tested up to: 7.2
-Stable tag: 2.13.6
+Stable tag: 2.13.7
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
@@ -227,6 +227,11 @@ Email support@advancedformintegration.com and the team will be happy to help.
 6. Manage every integration from one dashboard, with status at a glance.
 
 == Changelog ==
+
+= 2.13.7 [2026-12-30] =
+
+* [Fixed] **Jetpack Forms** - Submitted answers were sent as empty values, so integrations could log Success while adding blank data, such as empty rows in Google Sheets. This affected every platform connected to Jetpack Forms.
+* [Fixed] **Jetpack Forms** - The Post ID field now gives the ID of the page the form was submitted from.
 
 = 2.13.6 [2026-12-25] =
 

@@ -25,10 +25,10 @@
  * Jetpack Form Submitted" event — the one thing that's honestly reliable
  * for every Jetpack Forms installation.
  *
- * Field values are read from $_POST using Jetpack's own confirmed naming
- * convention `g{contact-form-id}-{field-id}` (contact-form-id comes from
- * the hidden `contact-form-id` field Jetpack always renders) rather than
- * the hook's `$all_values`/`$entry_values`, whose keys are a
+ * Field values are read from $_POST using each field's `id` attribute, which
+ * Jetpack uses verbatim as the input name. Auto-generated IDs already carry
+ * the `g{contact-form-id}-` prefix; manually set IDs do not. This is used
+ * rather than the hook's `$all_values`/`$entry_values`, whose keys are a
  * "{index}_{label}" shape that shifts if fields are reordered/relabeled.
  *
  * @link https://github.com/Automattic/jetpack/blob/trunk/projects/packages/forms/src/contact-form/class-contact-form.php
@@ -82,7 +82,7 @@ function adfoin_jetpackforms_handle_submission( $post_id, $fields, $is_spam, $en
     $contact_form_id = isset( $_POST['contact-form-id'] ) ? sanitize_text_field( wp_unslash( $_POST['contact-form-id'] ) ) : '';
 
     $posted_data = array(
-        'post_id'          => $entry_values['entry_page'] ?? '',
+        'post_id'          => is_numeric( $contact_form_id ) ? $contact_form_id : '',
         'feedback_post_id' => $post_id,
     );
 
@@ -102,7 +102,12 @@ function adfoin_jetpackforms_handle_submission( $post_id, $fields, $is_spam, $en
             $label    = $field->get_attribute( 'label' );
             $type     = $field->get_attribute( 'type' );
 
-            $post_key = $contact_form_id ? ( 'g' . $contact_form_id . '-' . $field_id ) : '';
+            // Jetpack's field ID is already the full input name; the prefixed
+            // form is only a fallback for IDs that arrive without it.
+            $post_key = (string) $field_id;
+            if ( ! isset( $_POST[ $post_key ] ) && $contact_form_id ) {
+                $post_key = 'g' . $contact_form_id . '-' . $field_id;
+            }
             $value    = ( $post_key && isset( $_POST[ $post_key ] ) ) ? adfoin_sanitize_text_or_array_field( $_POST[ $post_key ] ) : '';
 
             if ( $label ) {

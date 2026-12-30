@@ -6,7 +6,7 @@
  * Description: Connect any WordPress form or event to 300+ apps — CRMs, email marketing, sheets, webhooks — with zero code.
  * Author: nasirahmed
  * Author URI: https://advancedformintegration.com/
- * Version: 2.13.6
+ * Version: 2.13.7
  * License: GPL2
  * Text Domain: advanced-form-integration
  * Domain Path: languages
@@ -84,7 +84,7 @@ if ( !function_exists( 'adfoin_fs' ) ) {
          *
          * @var  string
          */
-        public $version = '2.13.6';
+        public $version = '2.13.7';
 
         /**
          * Initializes the Advanced_Form_Integration class
